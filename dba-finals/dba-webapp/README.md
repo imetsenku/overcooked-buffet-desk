@@ -17,7 +17,7 @@ The full schema and seed data live in [`sql/buffet_reservation.sql`](sql/buffet_
 | `purchase` | Package lines on a reservation |
 | `payment` | Payments against a reservation (partial OK) |
 
-Seed includes sample customers, 20 dining tables (8×4, 6×6, 4×10, 2×14), packages, and one sample booking.
+Seed includes 39 customers, 20 dining tables (8×4, 6×6, 4×10, 2×14), two packages, and 45 reservations with purchases and payments.
 
 Re-running the SQL script **drops and recreates** all tables.
 

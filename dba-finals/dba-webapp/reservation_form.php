@@ -14,7 +14,7 @@ if ($existing && reservation_locked($existing)) {
 }
 
 $customers = q('SELECT customer_id, name, contact_number FROM customer ORDER BY name', [], 'List customers to pick who is booking.')->fetchAll();
-$packages = q('SELECT * FROM buffet_package WHERE is_active = 1 ORDER BY package_name', [], 'List active buffet packages for the first purchase.')->fetchAll();
+$allPackages = q('SELECT * FROM buffet_package WHERE is_active = 1 ORDER BY package_name', [], 'List active buffet packages for the first purchase.')->fetchAll();
 
 $date = request_str('reservation_date', $existing['reservation_date'] ?? date('Y-m-d'));
 $timeRaw = request_str('reservation_time', isset($existing['reservation_time']) ? substr((string) $existing['reservation_time'], 0, 5) : '18:00');
@@ -23,8 +23,13 @@ $guests = (int) request_str('number_of_guests', (string) ($existing['number_of_g
 if ($guests < 1) {
     $guests = 1;
 }
+$seating = seating_for_time($time);
+$packages = array_values(array_filter(
+    $allPackages,
+    fn(array $p): bool => $seating !== null && package_matches_seating((string) $p['package_name'], $seating)
+));
 
-$tables = available_tables($date, $time, $guests, $id ? (int) $existing['table_id'] : null);
+$tables = available_tables($date, $time, $guests, $id > 0 ? $id : null);
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && post('action') === 'save') {
     $customerMode = post('customer_mode', 'existing');
@@ -45,6 +50,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && post('action') === 'save') 
         }
         if ($guests > (int) $table['capacity']) {
             throw new RuntimeException('Guest count exceeds table capacity (' . $table['capacity'] . ').');
+        }
+        $seating = assert_table_free_for_seating($tableId, $date, $time, $id > 0 ? $id : null);
+        if ($id) {
+            assert_reservation_packages_match($id, $seating);
         }
 
         db()->beginTransaction();
@@ -74,23 +83,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && post('action') === 'save') 
         if ($packageId < 1 || $qty < 1) {
             throw new RuntimeException('Add a buffet package and quantity for a new booking.');
         }
+        $pkg = assert_package_matches_seating($packageId, $seating);
 
         q(
             'INSERT INTO reservation
                 (customer_id, table_id, reservation_date, reservation_time, number_of_guests, status, notes)
              VALUES (?, ?, ?, ?, ?, \'pending\', ?)',
             [$customerId, $tableId, $date, $time, $guests, $notes],
-            'Create a pending reservation for this customer and table slot.'
+            'Create a pending reservation for this customer and table seating.'
         );
         $newId = (int) db()->lastInsertId();
-        $pkg = q(
-            'SELECT price_per_head FROM buffet_package WHERE package_id = ? AND is_active = TRUE',
-            [$packageId],
-            'Get the current price per head for the chosen package.'
-        )->fetch();
-        if (!$pkg) {
-            throw new RuntimeException('Package is missing or inactive.');
-        }
         q(
             'INSERT INTO purchase (reservation_id, package_id, quantity, total_amount) VALUES (?, ?, ?, ?)',
             [$newId, $packageId, $qty, $qty * (float) $pkg['price_per_head']],
@@ -124,6 +126,7 @@ require __DIR__ . '/includes/header.php';
     <div class="card actions" style="align-items:end">
         <label>Date <input type="date" name="reservation_date" value="<?= h($date) ?>" required></label>
         <label>Time <input type="time" name="reservation_time" value="<?= h(substr($time, 0, 5)) ?>" required></label>
+        <p class="lede">11:30–17:59 is lunch. 18:00–23:30 is dinner. The package must match that seating.</p>
         <label>Guests <input type="number" min="1" name="number_of_guests" value="<?= $guests ?>" required></label>
         <button type="submit" class="secondary" name="action" value="find" formnovalidate>Find tables</button>
     </div>
@@ -190,12 +193,14 @@ require __DIR__ . '/includes/header.php';
     <?php endif; ?>
 
     <fieldset>
-        <legend>Table for <?= h($date) ?> at <?= h(substr($time, 0, 5)) ?> · <?= $guests ?> guest(s)</legend>
-        <?php if (!$tables): ?>
-            <p class="empty">No table is free for this slot and party size.</p>
+        <legend>Table for <?= h($date) ?> at <?= h(substr($time, 0, 5)) ?><?= $seating ? ' · ' . h($seating) : '' ?> · <?= $guests ?> guest(s)</legend>
+        <?php if (!$seating): ?>
+            <p class="empty">Choose a time from 11:30 to 23:30. Lunch runs until 18:00 and dinner starts at 18:00.</p>
+        <?php elseif (!$tables): ?>
+            <p class="empty">No table is free for this <?= h($seating) ?> seating and party size.</p>
         <?php else: ?>
             <?php $picked = (int) post('table_id', (string) ($existing['table_id'] ?? 0)); ?>
-            <?php $tableMode = 'pick'; $freeIds = array_column($tables, 'table_id'); require __DIR__ . '/includes/floor.php'; ?>
+            <?php $tableMode = 'pick'; $freeIds = array_column($tables, 'table_id'); $bookedByTable = seating_bookings($date, $time, $id > 0 ? $id : null); require __DIR__ . '/includes/floor.php'; ?>
         <?php endif; ?>
         <label>Notes
             <textarea name="notes"><?= h(post('notes', $existing['notes'] ?? '')) ?></textarea>
@@ -204,7 +209,7 @@ require __DIR__ . '/includes/header.php';
 
     <?php if (!$id): ?>
     <fieldset>
-        <legend>First package</legend>
+        <legend>First package<?= $seating ? ' · ' . h($seating === 'lunch' ? 'Lunch Buffet' : 'Dinner Buffet') : '' ?></legend>
         <div class="grid-2">
             <label>Package
                 <select name="package_id" required>

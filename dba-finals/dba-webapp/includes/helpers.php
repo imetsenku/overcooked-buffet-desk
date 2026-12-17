@@ -82,8 +82,8 @@ function q(string $sql, array $params = [], string $why = ''): PDOStatement
 function constraint_message(PDOException $e): string
 {
     $m = $e->getMessage();
-    if (str_contains($m, 'uq_table_slot')) {
-        return 'This table is already booked at that time.';
+    if (str_contains($m, 'uq_table_seating') || str_contains($m, 'uq_table_slot')) {
+        return 'This table is already reserved for that seating.';
     }
     if (str_contains($m, 'email')) {
         return 'That email is already registered.';
@@ -130,36 +130,144 @@ function reservation_locked(?array $reservation): bool
     return in_array($reservation['status'] ?? '', ['cancelled', 'completed'], true);
 }
 
-function available_tables(string $date, string $time, int $guests, ?int $keepTableId = null): array
+function normalize_time(string $time): string
 {
-    if ($keepTableId) {
-        $sql = "SELECT t.table_id, t.table_number, t.capacity
-                FROM dining_table t
-                WHERE t.capacity >= ?
-                  AND (
-                      t.table_id = ?
-                      OR t.table_id NOT IN (
-                          SELECT r.table_id
-                          FROM reservation r
-                          WHERE r.reservation_date = ?
-                            AND r.reservation_time = ?
-                      )
-                  )
-                ORDER BY t.capacity, t.table_number";
-        return q($sql, [$guests, $keepTableId, $date, $time], 'Find tables free at this date and time that fit the guest count, including cancelled and completed bookings that still hold the MySQL unique slot, and keep the table already on this booking.')->fetchAll();
-    }
+    $time = substr($time, 0, 8);
+    return strlen($time) === 5 ? $time . ':00' : $time;
+}
 
-    $sql = "SELECT t.table_id, t.table_number, t.capacity
+function seating_for_time(string $time): ?string
+{
+    $time = normalize_time($time);
+    if ($time < '11:30:00' || $time > '23:30:00') {
+        return null;
+    }
+    return $time < '18:00:00' ? 'lunch' : 'dinner';
+}
+
+function seating_match_sql(string $timeColumn): string
+{
+    return "CASE
+        WHEN {$timeColumn} >= '11:30:00' AND {$timeColumn} < '18:00:00' THEN 'lunch'
+        WHEN {$timeColumn} >= '18:00:00' AND {$timeColumn} <= '23:30:00' THEN 'dinner'
+        ELSE NULL
+    END";
+}
+
+function package_matches_seating(string $packageName, string $seating): bool
+{
+    return str_contains(strtolower($packageName), $seating);
+}
+
+function booking_guest_label(array $booking): string
+{
+    $clock = substr((string) ($booking['reservation_time'] ?? ''), 0, 5);
+    $label = '#' . (int) $booking['reservation_id'] . ' ' . (string) $booking['name'];
+    return $clock !== '' ? $label . ' · ' . $clock : $label;
+}
+
+function seating_bookings(string $date, string $time, ?int $ignoreReservationId = null): array
+{
+    $seating = seating_for_time($time);
+    if ($seating === null) {
+        return [];
+    }
+    $rows = q(
+        'SELECT r.table_id, r.reservation_id, r.reservation_time, c.name
+         FROM reservation r
+         JOIN customer c ON c.customer_id = r.customer_id
+         WHERE r.reservation_date = ?
+           AND r.status IN (\'pending\',\'confirmed\')
+           AND ' . seating_match_sql('r.reservation_time') . ' = ?
+           AND r.reservation_id <> ?',
+        [$date, $seating, $ignoreReservationId ?? 0],
+        'Find who holds each table for this lunch or dinner seating.'
+    )->fetchAll();
+    $byTable = [];
+    foreach ($rows as $row) {
+        $byTable[(int) $row['table_id']] = $row;
+    }
+    return $byTable;
+}
+
+function assert_table_free_for_seating(int $tableId, string $date, string $time, ?int $ignoreReservationId = null): string
+{
+    $seating = seating_for_time($time);
+    if ($seating === null) {
+        throw new RuntimeException('Choose a time from 11:30 to 23:30. Lunch runs until 18:00 and dinner starts at 18:00.');
+    }
+    $taken = q(
+        'SELECT reservation_id
+         FROM reservation
+         WHERE table_id = ?
+           AND reservation_date = ?
+           AND status IN (\'pending\',\'confirmed\')
+           AND ' . seating_match_sql('reservation_time') . ' = ?
+           AND reservation_id <> ?
+         LIMIT 1',
+        [$tableId, $date, $seating, $ignoreReservationId ?? 0],
+        'Check that this table has no other active booking for the same seating.'
+    )->fetch();
+    if ($taken) {
+        throw new RuntimeException('This table is already reserved for that seating.');
+    }
+    return $seating;
+}
+
+function assert_package_matches_seating(int $packageId, string $seating, bool $requireActive = true): array
+{
+    if ($seating !== 'lunch' && $seating !== 'dinner') {
+        throw new RuntimeException('Choose a time from 11:30 to 23:30. Lunch runs until 18:00 and dinner starts at 18:00.');
+    }
+    $sql = 'SELECT package_id, package_name, price_per_head FROM buffet_package WHERE package_id = ?';
+    if ($requireActive) {
+        $sql .= ' AND is_active = TRUE';
+    }
+    $pkg = q($sql, [$packageId], 'Load the buffet package and check that it matches this seating.')->fetch();
+    $wanted = $seating === 'lunch' ? 'Lunch Buffet' : 'Dinner Buffet';
+    if (!$pkg || !package_matches_seating((string) $pkg['package_name'], $seating)) {
+        throw new RuntimeException('This arrival time needs the ' . $wanted . '.');
+    }
+    return $pkg;
+}
+
+function assert_reservation_packages_match(int $reservationId, string $seating): void
+{
+    $names = q(
+        'SELECT bp.package_name
+         FROM purchase p
+         JOIN buffet_package bp ON bp.package_id = p.package_id
+         WHERE p.reservation_id = ?',
+        [$reservationId],
+        'Check that packages already on this booking match the seating.'
+    )->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($names as $name) {
+        if (!package_matches_seating((string) $name, $seating)) {
+            $wanted = $seating === 'lunch' ? 'Lunch Buffet' : 'Dinner Buffet';
+            throw new RuntimeException('Change the package to the ' . $wanted . ' before saving this time.');
+        }
+    }
+}
+
+function available_tables(string $date, string $time, int $guests, ?int $ignoreReservationId = null): array
+{
+    $seating = seating_for_time($time);
+    if ($seating === null) {
+        return [];
+    }
+    $sql = 'SELECT t.table_id, t.table_number, t.capacity
             FROM dining_table t
             WHERE t.capacity >= ?
               AND t.table_id NOT IN (
                   SELECT r.table_id
                   FROM reservation r
                   WHERE r.reservation_date = ?
-                    AND r.reservation_time = ?
+                    AND r.status IN (\'pending\',\'confirmed\')
+                    AND ' . seating_match_sql('r.reservation_time') . ' = ?
+                    AND r.reservation_id <> ?
               )
-            ORDER BY t.capacity, t.table_number";
-    return q($sql, [$guests, $date, $time], 'Find tables free at this date and time that fit the guest count, including cancelled and completed bookings that still hold the MySQL unique slot.')->fetchAll();
+            ORDER BY t.capacity, t.table_number';
+    return q($sql, [$guests, $date, $seating, $ignoreReservationId ?? 0], 'Find tables free for this seating that fit the guest count. Completed and cancelled bookings do not hold the table.')->fetchAll();
 }
 
 function reservation_totals(int $id): array

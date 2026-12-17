@@ -6,6 +6,7 @@ $slot = request_str('slot', '18:00:00');
 if (strlen($slot) === 5) {
     $slot .= ':00';
 }
+$seating = seating_for_time($slot);
 
 $bookings = (int) q(
     "SELECT COUNT(*) FROM reservation
@@ -53,7 +54,7 @@ $expected = (float) q(
     'Sum package charges for non-cancelled bookings on this date.'
 )->fetchColumn();
 
-$free = available_tables($date, $slot, 1);
+$free = $seating ? available_tables($date, $slot, 1) : [];
 $totalTables = (int) q("SELECT COUNT(*) FROM dining_table", [], 'Count how many dining tables exist.')->fetchColumn();
 
 $weekStart = date('Y-m-d', strtotime($date . ' -6 days'));
@@ -147,13 +148,21 @@ require __DIR__ . '/includes/header.php';
     <div class="card"><div class="k">Unpaid reservations</div><div class="v"><?= $unpaid ?></div></div>
     <div class="card"><div class="k">Collected this date</div><div class="v"><?= money($collected) ?></div></div>
     <div class="card"><div class="k">Expected revenue</div><div class="v"><?= money($expected) ?></div></div>
-    <div class="card"><div class="k">Free tables at <?= h(substr($slot, 0, 5)) ?></div><div class="v"><?= count($free) ?> / <?= $totalTables ?></div></div>
+    <div class="card"><div class="k"><?= $seating ? 'Free tables · ' . h($seating) : 'Not a seating time' ?></div><div class="v"><?= $seating ? count($free) . ' / ' . $totalTables : '—' ?></div></div>
     <div class="card"><div class="k">Top package (7 days)</div><div class="v"><?= h($top['package_name'] ?? '—') ?></div></div>
 </div>
 
 <section class="card">
-    <h2>Floor at <?= h(substr($slot, 0, 5)) ?></h2>
-    <?php $tableMode = 'view'; $freeIds = array_column($free, 'table_id'); require __DIR__ . '/includes/floor.php'; ?>
+    <h2>Floor at <?= h(substr($slot, 0, 5)) ?><?= $seating ? ' · ' . h($seating) : '' ?></h2>
+    <?php if (!$seating): ?>
+        <p class="empty">Choose a time from 11:30 to 23:30. Lunch runs until 18:00 and dinner starts at 18:00.</p>
+    <?php endif; ?>
+    <?php
+    $bookedByTable = seating_bookings($date, $slot);
+    $tableMode = 'view';
+    $freeIds = array_column($free, 'table_id');
+    require __DIR__ . '/includes/floor.php';
+    ?>
 </section>
 
 <section class="card">

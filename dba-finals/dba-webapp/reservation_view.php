@@ -39,10 +39,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if ($qty < 1) {
                 throw new RuntimeException('Quantity must be at least 1.');
             }
-            $pkg = q('SELECT price_per_head FROM buffet_package WHERE package_id = ?', [$packageId], 'Get the package price to compute the purchase total.')->fetch();
-            if (!$pkg) {
-                throw new RuntimeException('Package not found.');
-            }
+            $pkg = assert_package_matches_seating($packageId, seating_for_time((string) $row['reservation_time']) ?? '');
             q(
                 'INSERT INTO purchase (reservation_id, package_id, quantity, total_amount) VALUES (?, ?, ?, ?)',
                 [$id, $packageId, $qty, $qty * (float) $pkg['price_per_head']],
@@ -59,10 +56,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if ($qty < 1) {
                 throw new RuntimeException('Quantity must be at least 1.');
             }
-            $pkg = q('SELECT price_per_head FROM buffet_package WHERE package_id = ?', [$packageId], 'Get the package price to recompute the purchase total.')->fetch();
-            if (!$pkg) {
-                throw new RuntimeException('Package not found.');
-            }
+            $pkg = assert_package_matches_seating($packageId, seating_for_time((string) $row['reservation_time']) ?? '', false);
             $old = (float) q('SELECT total_amount FROM purchase WHERE purchase_id = ? AND reservation_id = ?', [$pid, $id], 'Get the old line total.')->fetchColumn();
             if ((float) $row['billed'] - $old + $qty * (float) $pkg['price_per_head'] + 0.009 < (float) $row['paid']) {
                 throw new RuntimeException('The new total would be less than what was already paid. Remove the payment first.');
@@ -135,7 +129,15 @@ $payments = q(
 )->fetchAll();
 
 $allPackages = q('SELECT package_id, package_name, price_per_head, is_active FROM buffet_package ORDER BY package_name', [], 'List packages so a new purchase line can be added.')->fetchAll();
-$activePackages = array_filter($allPackages, fn($p) => (int) $p['is_active'] === 1);
+$seating = seating_for_time((string) $row['reservation_time']);
+$seatingPackages = array_values(array_filter(
+    $allPackages,
+    fn(array $p): bool => $seating !== null && package_matches_seating((string) $p['package_name'], $seating)
+));
+$activePackages = array_values(array_filter(
+    $seatingPackages,
+    fn(array $p): bool => (int) $p['is_active'] === 1
+));
 $editPurchaseId = (int) request_str('edit_purchase', '0');
 
 $pageTitle = 'Reservation #' . $id;
@@ -213,7 +215,7 @@ require __DIR__ . '/includes/header.php';
                                 <input type="hidden" name="action" value="update_purchase">
                                 <input type="hidden" name="purchase_id" value="<?= (int) $p['purchase_id'] ?>">
                                 <select name="package_id">
-                                    <?php foreach ($allPackages as $pkg): ?>
+                                    <?php foreach ($seatingPackages as $pkg): ?>
                                         <option value="<?= (int) $pkg['package_id'] ?>" <?= (int) $pkg['package_id'] === (int) $p['package_id'] ? 'selected' : '' ?>>
                                             <?= h($pkg['package_name']) ?>
                                         </option>
