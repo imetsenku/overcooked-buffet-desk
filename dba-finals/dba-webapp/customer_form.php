@@ -2,11 +2,19 @@
 require_once __DIR__ . '/includes/helpers.php';
 
 $id = (int) request_str('id', '0');
+$mark = sql_mark();
 $row = $id ? q('SELECT * FROM customer WHERE customer_id = ?', [$id], 'Load this customer for editing.')->fetch() : null;
+$sqlCustomer = sql_since($mark);
 if ($id && !$row) {
     flash('Customer not found.', 'err');
     redirect('customers.php');
 }
+
+$saveSql = $id
+    ? 'UPDATE customer SET name = ?, contact_number = ?, email = ? WHERE customer_id = ?'
+    : 'INSERT INTO customer (name, contact_number, email) VALUES (?, ?, ?)';
+$saveWhy = $id ? 'Save changes to this customer.' : 'Add a new customer.';
+$savePreview = [sql_entry($saveSql, $id ? ['?', '?', '?', $id] : ['?', '?', '?'], $saveWhy)];
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $name = post('name');
@@ -15,26 +23,22 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     if (!$name || !$contact) {
         flash('Name and contact number are required.', 'err');
     } else {
+        $writeMark = sql_mark();
         try {
             if ($id) {
-                q(
-                    'UPDATE customer SET name = ?, contact_number = ?, email = ? WHERE customer_id = ?',
-                    [$name, $contact, $email, $id],
-                    'Save changes to this customer.'
-                );
+                q($saveSql, [$name, $contact, $email, $id], $saveWhy);
                 flash('Customer updated.');
+                stash_write_sql('Customer updated', sql_since($writeMark));
             } else {
-                q(
-                    'INSERT INTO customer (name, contact_number, email) VALUES (?, ?, ?)',
-                    [$name, $contact, $email],
-                    'Add a new customer.'
-                );
+                q($saveSql, [$name, $contact, $email], $saveWhy);
                 $id = (int) db()->lastInsertId();
                 flash('Customer created.');
+                stash_write_sql('Customer created', sql_since($writeMark));
             }
             redirect('customer_form.php?id=' . $id);
         } catch (PDOException $e) {
             flash(constraint_message($e), 'err');
+            stash_write_sql('Customer save failed', sql_since($writeMark));
         }
     }
     $row = [
@@ -45,6 +49,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 }
 
 $history = [];
+$mark = sql_mark();
 if ($id) {
     $history = q(
         'SELECT r.reservation_id, r.reservation_date, r.reservation_time, r.status,
@@ -57,13 +62,14 @@ if ($id) {
         'List this customer\'s reservations with table and status.'
     )->fetchAll();
 }
+$sqlHistory = sql_since($mark);
 
 $pageTitle = $id ? 'Edit customer' : 'New customer';
 $nav = 'customers';
 require __DIR__ . '/includes/header.php';
 ?>
 <h1><?= $id ? 'Edit customer' : 'New customer' ?></h1>
-<p class="lede"><a href="customers.php">Back to list</a></p>
+<p class="lede sql-head"><a href="customers.php">Back to list</a><?php if ($id): ?> <?= sql_icon('Customer record', $sqlCustomer) ?><?php endif; ?></p>
 
 <form method="post" class="stack card">
     <label>Name
@@ -77,11 +83,14 @@ require __DIR__ . '/includes/header.php';
             <input type="email" name="email" value="<?= h($row['email'] ?? '') ?>">
         </label>
     </div>
-    <button type="submit">Save</button>
+    <div class="sql-head">
+        <button type="submit">Save</button>
+        <?= sql_icon($id ? 'Update customer' : 'Create customer', $savePreview) ?>
+    </div>
 </form>
 
 <?php if ($id): ?>
-<h2>Reservation history</h2>
+<h2 class="sql-head">Reservation history <?= sql_icon('Reservation history', $sqlHistory) ?></h2>
 <div class="table-wrap">
     <table>
         <thead><tr><th>ID</th><th>Date</th><th>Time</th><th>Table</th><th>Guests</th><th>Status</th></tr></thead>

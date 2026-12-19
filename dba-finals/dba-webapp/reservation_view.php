@@ -2,7 +2,9 @@
 require_once __DIR__ . '/includes/helpers.php';
 
 $id = (int) request_str('id', '0');
+$mark = sql_mark();
 $row = $id ? reservation_totals($id) : [];
+$sqlReservation = sql_since($mark);
 if (!$row) {
     flash('Reservation not found.', 'err');
     redirect('reservations.php');
@@ -18,6 +20,8 @@ $nextStatuses = [
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $action = post('action', '');
+    $writeMark = sql_mark();
+    $writeTitle = 'Reservation updated';
     try {
         if ($action === 'status') {
             $next = post('status');
@@ -26,9 +30,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             }
             q('UPDATE reservation SET status = ? WHERE reservation_id = ?', [$next, $id], 'Change this reservation status (pending, confirmed, completed, or cancelled).');
             flash('Status updated to ' . $next . '.');
+            $writeTitle = 'Reservation status updated';
         } elseif ($action === 'delete_reservation') {
             q('DELETE FROM reservation WHERE reservation_id = ?', [$id], 'Delete this reservation; purchases and payments are removed with it.');
             flash('Reservation deleted (purchases and payments cascaded).');
+            stash_write_sql('Reservation deleted', sql_since($writeMark));
             redirect('reservations.php');
         } elseif ($action === 'add_purchase') {
             if ($locked) {
@@ -46,6 +52,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 'Add a package line to this reservation.'
             );
             flash('Purchase added.');
+            $writeTitle = 'Purchase added';
         } elseif ($action === 'update_purchase') {
             if ($locked) {
                 throw new RuntimeException('Cannot change purchases on a completed or cancelled reservation.');
@@ -67,6 +74,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 'Update this purchase line and recalculate its total.'
             );
             flash('Purchase updated.');
+            $writeTitle = 'Purchase updated';
         } elseif ($action === 'delete_purchase') {
             if ($locked) {
                 throw new RuntimeException('Cannot change purchases on a completed or cancelled reservation.');
@@ -77,6 +85,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             }
             q('DELETE FROM purchase WHERE purchase_id = ? AND reservation_id = ?', [(int) post('purchase_id', '0'), $id], 'Remove this package line from the reservation.');
             flash('Purchase removed.');
+            $writeTitle = 'Purchase removed';
         } elseif ($action === 'add_payment') {
             if (($row['status'] ?? '') === 'cancelled') {
                 throw new RuntimeException('Cannot take payment on a cancelled reservation.');
@@ -97,21 +106,27 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 'Record a payment against this reservation.'
             );
             flash('Payment recorded.');
+            $writeTitle = 'Payment recorded';
         } elseif ($action === 'delete_payment') {
             if ($locked) {
                 throw new RuntimeException('Cannot remove payments on a completed or cancelled reservation.');
             }
             q('DELETE FROM payment WHERE payment_id = ? AND reservation_id = ?', [(int) post('payment_id', '0'), $id], 'Remove this payment record.');
             flash('Payment removed.');
+            $writeTitle = 'Payment removed';
         }
+        stash_write_sql($writeTitle, sql_since($writeMark));
     } catch (PDOException $e) {
         flash(constraint_message($e), 'err');
+        stash_write_sql('Reservation change failed', sql_since($writeMark));
     } catch (RuntimeException $e) {
         flash($e->getMessage(), 'err');
+        stash_write_sql('Reservation change failed', sql_since($writeMark));
     }
     redirect('reservation_view.php?id=' . $id);
 }
 
+$mark = sql_mark();
 $purchases = q(
     'SELECT p.*, bp.package_name, bp.price_per_head
      FROM purchase p
@@ -121,12 +136,15 @@ $purchases = q(
     [$id],
     'List package lines on this reservation with names and totals.'
 )->fetchAll();
+$sqlPurchases = sql_since($mark);
 
+$mark = sql_mark();
 $payments = q(
     'SELECT * FROM payment WHERE reservation_id = ? ORDER BY payment_date, payment_id',
     [$id],
     'List payments recorded for this reservation.'
 )->fetchAll();
+$sqlPayments = sql_since($mark);
 
 $allPackages = q('SELECT package_id, package_name, price_per_head, is_active FROM buffet_package ORDER BY package_name', [], 'List packages so a new purchase line can be added.')->fetchAll();
 $seating = seating_for_time((string) $row['reservation_time']);
@@ -160,10 +178,10 @@ require __DIR__ . '/includes/header.php';
 </div>
 
 <div class="cards">
-    <div class="card"><div class="k">Status</div><div class="v"><?= status_badge($row['status']) ?></div></div>
-    <div class="card"><div class="k">Billed</div><div class="v"><?= money($row['billed']) ?></div></div>
-    <div class="card"><div class="k">Paid</div><div class="v"><?= money($row['paid']) ?></div></div>
-    <div class="card"><div class="k">Balance</div><div class="v"><?= money($row['balance']) ?></div></div>
+    <div class="card"><?= sql_icon('Reservation totals', $sqlReservation) ?><div class="k">Status</div><div class="v"><?= status_badge($row['status']) ?></div></div>
+    <div class="card"><?= sql_icon('Billed', $sqlReservation) ?><div class="k">Billed</div><div class="v"><?= money($row['billed']) ?></div></div>
+    <div class="card"><?= sql_icon('Paid', $sqlReservation) ?><div class="k">Paid</div><div class="v"><?= money($row['paid']) ?></div></div>
+    <div class="card"><?= sql_icon('Balance', $sqlReservation) ?><div class="k">Balance</div><div class="v"><?= money($row['balance']) ?></div></div>
 </div>
 
 <section class="card stack">
@@ -185,11 +203,13 @@ require __DIR__ . '/includes/header.php';
                 <input type="hidden" name="action" value="status">
                 <input type="hidden" name="status" value="<?= h($value) ?>">
                 <button type="submit"<?= $btn['class'] !== '' ? ' class="' . h($btn['class']) . '"' : '' ?>><?= h($btn['label']) ?></button>
+                <?= sql_icon($btn['label'], [sql_entry('UPDATE reservation SET status = ? WHERE reservation_id = ?', [$value, $id], 'Change this reservation status (pending, confirmed, completed, or cancelled).')]) ?>
             </form>
         <?php endforeach; ?>
         <form method="post" onsubmit="return confirm('Delete this reservation and its purchases/payments? Prefer Cancel.')">
             <input type="hidden" name="action" value="delete_reservation">
             <button class="btn ghost danger" type="submit">Delete</button>
+            <?= sql_icon('Delete reservation', [sql_entry('DELETE FROM reservation WHERE reservation_id = ?', [$id], 'Delete this reservation; purchases and payments are removed with it.')]) ?>
         </form>
     </div>
     <?php if ($row['status'] === 'cancelled'): ?>
@@ -201,7 +221,7 @@ require __DIR__ . '/includes/header.php';
 
 <div class="split" style="margin-top:1rem">
     <section class="card">
-        <h2>Purchases</h2>
+        <h2 class="sql-head">Purchases <?= sql_icon('Purchases', $sqlPurchases) ?></h2>
         <div class="table-wrap">
             <table>
                 <thead><tr><th>Package</th><th>Qty</th><th>Total</th><th></th></tr></thead>
@@ -223,6 +243,7 @@ require __DIR__ . '/includes/header.php';
                                 </select>
                                 <input type="number" min="1" name="quantity" value="<?= (int) $p['quantity'] ?>" style="width:5rem">
                                 <button class="btn small" type="submit">Save</button>
+                                <?= sql_icon('Update purchase', [sql_entry('UPDATE purchase SET package_id = ?, quantity = ?, total_amount = ? WHERE purchase_id = ? AND reservation_id = ?', ['?', '?', '?', (int) $p['purchase_id'], $id], 'Update this purchase line and recalculate its total.')]) ?>
                                 <a class="btn small ghost" href="reservation_view.php?id=<?= $id ?>">Cancel</a>
                             </form>
                             <?php else: ?>
@@ -241,6 +262,7 @@ require __DIR__ . '/includes/header.php';
                                     <input type="hidden" name="action" value="delete_purchase">
                                     <input type="hidden" name="purchase_id" value="<?= (int) $p['purchase_id'] ?>">
                                     <button class="btn small danger" type="submit">Remove</button>
+                                    <?= sql_icon('Remove purchase', [sql_entry('DELETE FROM purchase WHERE purchase_id = ? AND reservation_id = ?', [(int) $p['purchase_id'], $id], 'Remove this package line from the reservation.')]) ?>
                                 </form>
                             </div>
                             <?php endif; ?>
@@ -263,12 +285,13 @@ require __DIR__ . '/includes/header.php';
             </select>
             <input type="number" min="1" name="quantity" value="<?= (int) $row['number_of_guests'] ?>" style="width:5rem">
             <button type="submit"><?= $purchases ? 'Add another package' : 'Add package' ?></button>
+            <?= sql_icon('Add purchase', [sql_entry('INSERT INTO purchase (reservation_id, package_id, quantity, total_amount) VALUES (?, ?, ?, ?)', [$id, '?', '?', '?'], 'Add a package line to this reservation.')]) ?>
         </form>
         <?php endif; ?>
     </section>
 
     <section class="card">
-        <h2>Payments</h2>
+        <h2 class="sql-head">Payments <?= sql_icon('Payments', $sqlPayments) ?></h2>
         <div class="table-wrap">
             <table>
                 <thead><tr><th>When</th><th>Method</th><th>Amount</th><th></th></tr></thead>
@@ -284,6 +307,7 @@ require __DIR__ . '/includes/header.php';
                                 <input type="hidden" name="action" value="delete_payment">
                                 <input type="hidden" name="payment_id" value="<?= (int) $pay['payment_id'] ?>">
                                 <button class="btn small danger" type="submit">Remove</button>
+                                <?= sql_icon('Remove payment', [sql_entry('DELETE FROM payment WHERE payment_id = ? AND reservation_id = ?', [(int) $pay['payment_id'], $id], 'Remove this payment record.')]) ?>
                             </form>
                             <?php endif; ?>
                         </td>
@@ -306,6 +330,7 @@ require __DIR__ . '/includes/header.php';
                 <option value="bank_transfer">bank_transfer</option>
             </select>
             <button type="submit">Record payment</button>
+            <?= sql_icon('Record payment', [sql_entry('INSERT INTO payment (reservation_id, amount, payment_method) VALUES (?, ?, ?)', [$id, '?', '?'], 'Record a payment against this reservation.')]) ?>
         </form>
         <?php elseif ((float) $row['balance'] <= 0): ?>
             <p class="muted">Fully paid.</p>

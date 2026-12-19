@@ -3,11 +3,14 @@ require_once __DIR__ . '/includes/helpers.php';
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && post('action') === 'delete') {
     $id = (int) post('table_id', '0');
+    $writeMark = sql_mark();
     try {
         q('DELETE FROM dining_table WHERE table_id = ?', [$id], 'Delete this table if it has no reservations.');
         flash('Table deleted.');
+        stash_write_sql('Table deleted', sql_since($writeMark));
     } catch (PDOException $e) {
         flash(constraint_message($e), 'err');
+        stash_write_sql('Table delete failed', sql_since($writeMark));
     }
     redirect('tables.php');
 }
@@ -15,8 +18,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && post('action') === 'delete'
 $date = request_str('date', date('Y-m-d'));
 $time = substr(request_str('time', '18:00'), 0, 5);
 $seating = seating_for_time($time);
+$mark = sql_mark();
 $rows = q('SELECT * FROM dining_table ORDER BY capacity, table_number', [], 'List all dining tables for the floor plan.')->fetchAll();
 $booked = seating_bookings($date, $time);
+$sqlTables = sql_since($mark);
 $zones = [];
 foreach ($rows as $row) {
     $zones[(int) $row['capacity']][] = $row;
@@ -34,7 +39,7 @@ require __DIR__ . '/includes/header.php';
     </form>
     <a class="btn" href="table_form.php">New table</a>
 </div>
-<p class="lede"><?php if ($seating): ?>Gold tables are free for <?= h($seating) ?>. Maroon tables stay reserved for that seating until the booking is completed or cancelled.<?php else: ?>Choose a time from 11:30 to 23:30. Lunch runs until 18:00 and dinner starts at 18:00.<?php endif; ?> Click a table to edit or delete it.</p>
+<p class="lede sql-head"><?php if ($seating): ?>Gold tables are free for <?= h($seating) ?>. Maroon tables stay reserved for that seating until the booking is completed or cancelled.<?php else: ?>Choose a time from 11:30 to 23:30. Lunch runs until 18:00 and dinner starts at 18:00.<?php endif; ?> Click a table to edit or delete it. <?= sql_icon('Dining tables floor plan', $sqlTables) ?></p>
 
 <div class="room">
     <div class="buffet">🍛 🍤 Buffet station 🍲 🍰</div>
@@ -64,6 +69,7 @@ require __DIR__ . '/includes/header.php';
                         <input type="hidden" name="action" value="delete">
                         <input type="hidden" name="table_id" value="<?= (int) $t['table_id'] ?>">
                         <button class="btn small danger" type="submit">Delete</button>
+                        <?= sql_icon('Delete table', [sql_entry('DELETE FROM dining_table WHERE table_id = ?', [(int) $t['table_id']], 'Delete this table if it has no reservations.')]) ?>
                     </form>
                     </div>
                 </div>

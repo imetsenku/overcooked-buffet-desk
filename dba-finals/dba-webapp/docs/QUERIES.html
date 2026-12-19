@@ -1,0 +1,866 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>SQL Queries by Page – Buffet Desk</title>
+<style>
+  body { font-family: "Times New Roman", Times, serif; font-size: 11pt; color: #222; line-height: 1.35; max-width: 720px; margin: 24px auto; }
+  h1 { font-size: 16pt; margin: 0 0 8px; }
+  h2 { font-size: 12.5pt; margin: 18px 0 6px; color: #000; border-bottom: 1px solid #000; padding-bottom: 3px; }
+  p { margin: 0 0 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 9pt; margin: 0 0 12px; table-layout: fixed; font-family: "Times New Roman", Times, serif; }
+  th { background: #000; color: #fff; font-weight: 600; text-align: left; padding: 4px 6px; border: 1px solid #000; }
+  td { padding: 3px 6px; border: 1px solid #000; vertical-align: top; word-wrap: break-word; }
+  tr:nth-child(even) td { background: #f3f5f8; }
+  .sql { font-family: "Times New Roman", Times, serif; font-size: 9pt; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+
+<h1>SQL Queries Used in the Web App</h1>
+<p>OverCooked / Buffet Desk. All statements go through PDO prepared queries (<code>q()</code> in includes/helpers.php). Question marks (?) are bound parameters. Organized by page. Shared helpers are listed first because several pages call them.</p>
+
+<h2>Shared helpers (includes/helpers.php)</h2>
+<p>Used by Dashboard, Reservation form, Reservation view, and the floor plan.</p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="6%"><col width="26%"><col width="68%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">#</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">When / purpose</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">SQL</th>
+  </tr>
+  <tr>
+    <td>H1</td>
+    <td>available_tables() — tables that fit the guest count and are free for this lunch or dinner seating. Completed and cancelled rows do not hold the table. The last ? is the reservation being edited, or 0 for a new booking. The seating ? is 'lunch' or 'dinner'.</td>
+    <td class="sql">SELECT t.table_id, t.table_number, t.capacity
+FROM dining_table t
+WHERE t.capacity &gt;= ?
+  AND t.table_id NOT IN (
+      SELECT r.table_id
+      FROM reservation r
+      WHERE r.reservation_date = ?
+        AND r.status IN ('pending','confirmed')
+        AND CASE
+              WHEN r.reservation_time &gt;= '11:30:00'
+               AND r.reservation_time &lt; '18:00:00' THEN 'lunch'
+              WHEN r.reservation_time &gt;= '18:00:00'
+               AND r.reservation_time &lt;= '23:30:00' THEN 'dinner'
+              ELSE NULL
+            END = ?
+        AND r.reservation_id &lt;&gt; ?
+  )
+ORDER BY t.capacity, t.table_number</td>
+  </tr>
+  <tr>
+    <td>H2</td>
+    <td>seating_bookings() — who holds each table for this seating. Used on the dashboard, dining tables, and the reservation form. Same CASE as H1.</td>
+    <td class="sql">SELECT r.table_id, r.reservation_id, r.reservation_time, c.name
+FROM reservation r
+JOIN customer c ON c.customer_id = r.customer_id
+WHERE r.reservation_date = ?
+  AND r.status IN ('pending','confirmed')
+  AND CASE
+        WHEN r.reservation_time &gt;= '11:30:00'
+         AND r.reservation_time &lt; '18:00:00' THEN 'lunch'
+        WHEN r.reservation_time &gt;= '18:00:00'
+         AND r.reservation_time &lt;= '23:30:00' THEN 'dinner'
+        ELSE NULL
+      END = ?
+  AND r.reservation_id &lt;&gt; ?</td>
+  </tr>
+  <tr>
+    <td>H3</td>
+    <td>reservation_totals() — load one booking with customer, table, billed, and paid. Balance is billed − paid in PHP.</td>
+    <td class="sql">SELECT r.*, c.name AS customer_name, c.contact_number, c.email,
+       t.table_number, t.capacity,
+       (SELECT COALESCE(SUM(total_amount),0)
+          FROM purchase WHERE reservation_id = r.reservation_id) AS billed,
+       (SELECT COALESCE(SUM(amount),0)
+          FROM payment WHERE reservation_id = r.reservation_id) AS paid
+FROM reservation r
+JOIN customer c ON c.customer_id = r.customer_id
+JOIN dining_table t ON t.table_id = r.table_id
+WHERE r.reservation_id = ?</td>
+  </tr>
+  <tr>
+    <td>H4</td>
+    <td>assert_table_free_for_seating() — before save. A second pending or confirmed row for the same table, date, and seating is refused. Times outside 11:30–23:30 are refused in PHP.</td>
+    <td class="sql">SELECT reservation_id
+FROM reservation
+WHERE table_id = ?
+  AND reservation_date = ?
+  AND status IN ('pending','confirmed')
+  AND CASE
+        WHEN reservation_time &gt;= '11:30:00'
+         AND reservation_time &lt; '18:00:00' THEN 'lunch'
+        WHEN reservation_time &gt;= '18:00:00'
+         AND reservation_time &lt;= '23:30:00' THEN 'dinner'
+        ELSE NULL
+      END = ?
+  AND reservation_id &lt;&gt; ?
+LIMIT 1</td>
+  </tr>
+  <tr>
+    <td>H5</td>
+    <td>assert_package_matches_seating() — the package name must contain the seating (Lunch Buffet or Dinner Buffet). New lines also require is_active = TRUE. Editing an existing line omits that check.</td>
+    <td class="sql">SELECT package_id, package_name, price_per_head
+FROM buffet_package
+WHERE package_id = ?
+  AND is_active = TRUE</td>
+  </tr>
+  <tr>
+    <td>H6</td>
+    <td>assert_reservation_packages_match() — when the arrival time changes seating, packages already on the booking must still match.</td>
+    <td class="sql">SELECT bp.package_name
+FROM purchase p
+JOIN buffet_package bp ON bp.package_id = p.package_id
+WHERE p.reservation_id = ?</td>
+  </tr>
+</table>
+
+<h2>includes/floor.php (floor plan, used on tables and reservation form)</h2>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="6%"><col width="26%"><col width="68%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">#</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">When / purpose</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">SQL</th>
+  </tr>
+  <tr>
+    <td>F1</td>
+    <td>Draw every table on the floor plan, grouped by capacity.</td>
+    <td class="sql">SELECT table_id, table_number, capacity
+FROM dining_table
+ORDER BY capacity, table_number</td>
+  </tr>
+</table>
+
+<h2>Dashboard — index.php</h2>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="6%"><col width="26%"><col width="68%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">#</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">When / purpose</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">SQL</th>
+  </tr>
+  <tr>
+    <td>D1</td>
+    <td>Count non-cancelled bookings on the selected date.</td>
+    <td class="sql">SELECT COUNT(*) FROM reservation
+WHERE reservation_date = ? AND status &lt;&gt; 'cancelled'</td>
+  </tr>
+  <tr>
+    <td>D2</td>
+    <td>Sum guests for non-cancelled bookings on that date.</td>
+    <td class="sql">SELECT COALESCE(SUM(number_of_guests), 0) FROM reservation
+WHERE reservation_date = ? AND status &lt;&gt; 'cancelled'</td>
+  </tr>
+  <tr>
+    <td>D3</td>
+    <td>Count reservations still pending confirmation.</td>
+    <td class="sql">SELECT COUNT(*) FROM reservation WHERE status = 'pending'</td>
+  </tr>
+  <tr>
+    <td>D4</td>
+    <td>Count unpaid reservations (billed − paid &gt; 0), excluding cancelled.</td>
+    <td class="sql">SELECT COUNT(*) FROM reservation r
+WHERE r.status &lt;&gt; 'cancelled'
+  AND (
+    (SELECT COALESCE(SUM(total_amount),0) FROM purchase
+     WHERE reservation_id = r.reservation_id) -
+    (SELECT COALESCE(SUM(amount),0) FROM payment
+     WHERE reservation_id = r.reservation_id)
+  ) &gt; 0</td>
+  </tr>
+  <tr>
+    <td>D5</td>
+    <td>Sum payments collected on the selected date.</td>
+    <td class="sql">SELECT COALESCE(SUM(amount), 0) FROM payment
+WHERE DATE(payment_date) = ?</td>
+  </tr>
+  <tr>
+    <td>D6</td>
+    <td>Sum package charges for non-cancelled bookings on that date.</td>
+    <td class="sql">SELECT COALESCE(SUM(p.total_amount), 0)
+FROM purchase p
+JOIN reservation r ON r.reservation_id = p.reservation_id
+WHERE r.reservation_date = ? AND r.status &lt;&gt; 'cancelled'</td>
+  </tr>
+  <tr>
+    <td>D7</td>
+    <td>Count dining tables (used with H1 to show free vs total).</td>
+    <td class="sql">SELECT COUNT(*) FROM dining_table</td>
+  </tr>
+  <tr>
+    <td>D8</td>
+    <td>Best-selling package by heads in the last 7 days.</td>
+    <td class="sql">SELECT bp.package_name, SUM(p.quantity) AS heads
+FROM purchase p
+JOIN buffet_package bp ON bp.package_id = p.package_id
+JOIN reservation r ON r.reservation_id = p.reservation_id
+WHERE r.status &lt;&gt; 'cancelled'
+  AND r.reservation_date BETWEEN ? AND ?
+GROUP BY bp.package_id, bp.package_name
+ORDER BY heads DESC
+LIMIT 1</td>
+  </tr>
+  <tr>
+    <td>D9</td>
+    <td>Daily bookings and guests for the last 7 days.</td>
+    <td class="sql">SELECT reservation_date AS d, COUNT(*) AS bookings,
+       SUM(number_of_guests) AS guests
+FROM reservation
+WHERE status &lt;&gt; 'cancelled'
+  AND reservation_date BETWEEN ? AND ?
+GROUP BY reservation_date
+ORDER BY reservation_date</td>
+  </tr>
+  <tr>
+    <td>D10</td>
+    <td>Rank active packages by revenue (signature packages).</td>
+    <td class="sql">SELECT bp.package_name, bp.description, bp.price_per_head,
+       COUNT(r.reservation_id) AS orders,
+       COALESCE(SUM(CASE WHEN r.reservation_id IS NOT NULL
+                         THEN p.total_amount END), 0) AS revenue
+FROM buffet_package bp
+LEFT JOIN purchase p ON p.package_id = bp.package_id
+LEFT JOIN reservation r
+  ON r.reservation_id = p.reservation_id AND r.status &lt;&gt; 'cancelled'
+WHERE bp.is_active = 1
+GROUP BY bp.package_id, bp.package_name, bp.description, bp.price_per_head
+ORDER BY revenue DESC</td>
+  </tr>
+  <tr>
+    <td>D11</td>
+    <td>Lifetime collected, pending balance, and guest totals.</td>
+    <td class="sql">SELECT
+  (SELECT COALESCE(SUM(amount),0) FROM payment) AS collected,
+  (SELECT COALESCE(SUM(p.total_amount),0)
+     FROM purchase p JOIN reservation r USING (reservation_id)
+     WHERE r.status &lt;&gt; 'cancelled') -
+  (SELECT COALESCE(SUM(y.amount),0)
+     FROM payment y JOIN reservation r USING (reservation_id)
+     WHERE r.status &lt;&gt; 'cancelled') AS pending,
+  (SELECT COALESCE(SUM(number_of_guests),0)
+     FROM reservation WHERE status &lt;&gt; 'cancelled') AS guests</td>
+  </tr>
+</table>
+<p>Also calls H1 (free tables for the chosen seating, guests = 1) and H2 (who booked each table).</p>
+
+<h2>Customers — customers.php</h2>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="6%"><col width="26%"><col width="68%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">#</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">When / purpose</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">SQL</th>
+  </tr>
+  <tr>
+    <td>C1</td>
+    <td>List all customers, newest first (no search).</td>
+    <td class="sql">SELECT * FROM customer ORDER BY created_at DESC</td>
+  </tr>
+  <tr>
+    <td>C2</td>
+    <td>Search by name, email, or phone.</td>
+    <td class="sql">SELECT * FROM customer
+WHERE name LIKE ? OR email LIKE ? OR contact_number LIKE ?
+ORDER BY created_at DESC</td>
+  </tr>
+  <tr>
+    <td>C3</td>
+    <td>Delete a customer. Fails if they have reservations (FK RESTRICT).</td>
+    <td class="sql">DELETE FROM customer WHERE customer_id = ?</td>
+  </tr>
+</table>
+
+<h2>Customer form — customer_form.php</h2>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="6%"><col width="26%"><col width="68%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">#</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">When / purpose</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">SQL</th>
+  </tr>
+  <tr>
+    <td>CF1</td>
+    <td>Load a customer for editing.</td>
+    <td class="sql">SELECT * FROM customer WHERE customer_id = ?</td>
+  </tr>
+  <tr>
+    <td>CF2</td>
+    <td>Create a customer.</td>
+    <td class="sql">INSERT INTO customer (name, contact_number, email)
+VALUES (?, ?, ?)</td>
+  </tr>
+  <tr>
+    <td>CF3</td>
+    <td>Save edits.</td>
+    <td class="sql">UPDATE customer
+SET name = ?, contact_number = ?, email = ?
+WHERE customer_id = ?</td>
+  </tr>
+  <tr>
+    <td>CF4</td>
+    <td>Reservation history for this customer (with table).</td>
+    <td class="sql">SELECT r.reservation_id, r.reservation_date, r.reservation_time,
+       r.status, t.table_number, r.number_of_guests
+FROM reservation r
+JOIN dining_table t ON t.table_id = r.table_id
+WHERE r.customer_id = ?
+ORDER BY r.reservation_date DESC, r.reservation_time DESC</td>
+  </tr>
+</table>
+
+<h2>Dining tables — tables.php</h2>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="6%"><col width="26%"><col width="68%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">#</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">When / purpose</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">SQL</th>
+  </tr>
+  <tr>
+    <td>T1</td>
+    <td>List all tables for the floor plan.</td>
+    <td class="sql">SELECT * FROM dining_table
+ORDER BY capacity, table_number</td>
+  </tr>
+  <tr>
+    <td>T2</td>
+    <td>Who holds each table for the chosen lunch or dinner seating. Same query as H2.</td>
+    <td class="sql">SELECT r.table_id, r.reservation_id, r.reservation_time, c.name
+FROM reservation r
+JOIN customer c ON c.customer_id = r.customer_id
+WHERE r.reservation_date = ?
+  AND r.status IN ('pending','confirmed')
+  AND CASE
+        WHEN r.reservation_time &gt;= '11:30:00'
+         AND r.reservation_time &lt; '18:00:00' THEN 'lunch'
+        WHEN r.reservation_time &gt;= '18:00:00'
+         AND r.reservation_time &lt;= '23:30:00' THEN 'dinner'
+        ELSE NULL
+      END = ?
+  AND r.reservation_id &lt;&gt; ?</td>
+  </tr>
+  <tr>
+    <td>T3</td>
+    <td>Delete a table. Fails if it has reservations (FK RESTRICT).</td>
+    <td class="sql">DELETE FROM dining_table WHERE table_id = ?</td>
+  </tr>
+</table>
+
+<h2>Table form — table_form.php</h2>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="6%"><col width="26%"><col width="68%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">#</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">When / purpose</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">SQL</th>
+  </tr>
+  <tr>
+    <td>TF1</td>
+    <td>Load a table for editing.</td>
+    <td class="sql">SELECT * FROM dining_table WHERE table_id = ?</td>
+  </tr>
+  <tr>
+    <td>TF2</td>
+    <td>Create a table.</td>
+    <td class="sql">INSERT INTO dining_table (table_number, capacity)
+VALUES (?, ?)</td>
+  </tr>
+  <tr>
+    <td>TF3</td>
+    <td>Save edits.</td>
+    <td class="sql">UPDATE dining_table
+SET table_number = ?, capacity = ?
+WHERE table_id = ?</td>
+  </tr>
+</table>
+
+<h2>Packages — packages.php</h2>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="6%"><col width="26%"><col width="68%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">#</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">When / purpose</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">SQL</th>
+  </tr>
+  <tr>
+    <td>P1</td>
+    <td>List all packages.</td>
+    <td class="sql">SELECT * FROM buffet_package ORDER BY package_name</td>
+  </tr>
+  <tr>
+    <td>P2</td>
+    <td>Toggle active / inactive without deleting.</td>
+    <td class="sql">UPDATE buffet_package
+SET is_active = NOT is_active
+WHERE package_id = ?</td>
+  </tr>
+  <tr>
+    <td>P3</td>
+    <td>Delete a package. Fails if used on a purchase (FK RESTRICT).</td>
+    <td class="sql">DELETE FROM buffet_package WHERE package_id = ?</td>
+  </tr>
+</table>
+
+<h2>Package form — package_form.php</h2>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="6%"><col width="26%"><col width="68%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">#</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">When / purpose</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">SQL</th>
+  </tr>
+  <tr>
+    <td>PF1</td>
+    <td>Load a package for editing.</td>
+    <td class="sql">SELECT * FROM buffet_package WHERE package_id = ?</td>
+  </tr>
+  <tr>
+    <td>PF2</td>
+    <td>Create a package.</td>
+    <td class="sql">INSERT INTO buffet_package
+  (package_name, description, price_per_head, is_active)
+VALUES (?, ?, ?, ?)</td>
+  </tr>
+  <tr>
+    <td>PF3</td>
+    <td>Save edits.</td>
+    <td class="sql">UPDATE buffet_package
+SET package_name = ?, description = ?,
+    price_per_head = ?, is_active = ?
+WHERE package_id = ?</td>
+  </tr>
+</table>
+
+<h2>Reservations list — reservations.php</h2>
+<p>One SELECT with optional extra AND clauses for status, payment state, and search.</p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="6%"><col width="26%"><col width="68%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">#</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">When / purpose</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">SQL</th>
+  </tr>
+  <tr>
+    <td>R1</td>
+    <td>List bookings in a date range with customer, table, billed, and paid. Always starts with this WHERE.</td>
+    <td class="sql">SELECT r.reservation_id, c.name, t.table_number,
+       r.reservation_date, r.reservation_time,
+       r.number_of_guests, r.status,
+       (SELECT COALESCE(SUM(total_amount),0) FROM purchase
+        WHERE reservation_id = r.reservation_id) AS billed,
+       (SELECT COALESCE(SUM(amount),0) FROM payment
+        WHERE reservation_id = r.reservation_id) AS paid
+FROM reservation r
+JOIN customer c ON c.customer_id = r.customer_id
+JOIN dining_table t ON t.table_id = r.table_id
+WHERE r.reservation_date BETWEEN ? AND ?
+ORDER BY r.reservation_date, r.reservation_time</td>
+  </tr>
+  <tr>
+    <td>R1a</td>
+    <td>Optional: filter by status.</td>
+    <td class="sql">AND r.status = ?</td>
+  </tr>
+  <tr>
+    <td>R1b</td>
+    <td>Optional: unpaid (billed &gt; 0 and paid ≈ 0).</td>
+    <td class="sql">AND billed_subquery &gt; 0.009 AND paid_subquery &lt; 0.009</td>
+  </tr>
+  <tr>
+    <td>R1c</td>
+    <td>Optional: partial payment.</td>
+    <td class="sql">AND paid_subquery &gt; 0.009
+AND paid_subquery + 0.009 &lt; billed_subquery</td>
+  </tr>
+  <tr>
+    <td>R1d</td>
+    <td>Optional: fully paid.</td>
+    <td class="sql">AND paid_subquery + 0.009 &gt;= billed_subquery</td>
+  </tr>
+  <tr>
+    <td>R1e</td>
+    <td>Optional: search starting with # (ID only).</td>
+    <td class="sql">AND CAST(r.reservation_id AS CHAR) LIKE ?</td>
+  </tr>
+  <tr>
+    <td>R1f</td>
+    <td>Optional: search name, email, phone, table, or ID.</td>
+    <td class="sql">AND (
+  c.name LIKE ?
+  OR c.email LIKE ?
+  OR c.contact_number LIKE ?
+  OR t.table_number LIKE ?
+  OR CAST(r.reservation_id AS CHAR) LIKE ?
+)</td>
+  </tr>
+</table>
+
+<h2>Reservation form — reservation_form.php</h2>
+<p>Also calls H1, H2, H3, H4, H5, and F1. A time change also calls H6.</p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="6%"><col width="26%"><col width="68%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">#</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">When / purpose</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">SQL</th>
+  </tr>
+  <tr>
+    <td>RF1</td>
+    <td>Customer dropdown.</td>
+    <td class="sql">SELECT customer_id, name, contact_number
+FROM customer ORDER BY name</td>
+  </tr>
+  <tr>
+    <td>RF2</td>
+    <td>Active packages for the first purchase line.</td>
+    <td class="sql">SELECT * FROM buffet_package
+WHERE is_active = 1
+ORDER BY package_name</td>
+  </tr>
+  <tr>
+    <td>RF3</td>
+    <td>Load chosen table to check capacity vs guests.</td>
+    <td class="sql">SELECT * FROM dining_table WHERE table_id = ?</td>
+  </tr>
+  <tr>
+    <td>RF4</td>
+    <td>Create a customer from the booking form.</td>
+    <td class="sql">INSERT INTO customer (name, contact_number, email)
+VALUES (?, ?, ?)</td>
+  </tr>
+  <tr>
+    <td>RF5</td>
+    <td>Update an existing reservation (not locked).</td>
+    <td class="sql">UPDATE reservation
+SET customer_id = ?, table_id = ?, reservation_date = ?,
+    reservation_time = ?, number_of_guests = ?, notes = ?
+WHERE reservation_id = ?</td>
+  </tr>
+  <tr>
+    <td>RF6</td>
+    <td>Create a pending reservation.</td>
+    <td class="sql">INSERT INTO reservation
+  (customer_id, table_id, reservation_date, reservation_time,
+   number_of_guests, status, notes)
+VALUES (?, ?, ?, ?, ?, 'pending', ?)</td>
+  </tr>
+  <tr>
+    <td>RF7</td>
+    <td>Load the first package and check that it matches the seating. Same query as H5.</td>
+    <td class="sql">SELECT package_id, package_name, price_per_head
+FROM buffet_package
+WHERE package_id = ?
+  AND is_active = TRUE</td>
+  </tr>
+  <tr>
+    <td>RF8</td>
+    <td>First purchase line. total_amount = quantity × price_per_head in PHP.</td>
+    <td class="sql">INSERT INTO purchase
+  (reservation_id, package_id, quantity, total_amount)
+VALUES (?, ?, ?, ?)</td>
+  </tr>
+</table>
+
+<h2>Reservation view — reservation_view.php</h2>
+<p>Starts with H3 (reservation_totals). Then loads lines and handles POSTs.</p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="6%"><col width="26%"><col width="68%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">#</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">When / purpose</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">SQL</th>
+  </tr>
+  <tr>
+    <td>RV1</td>
+    <td>List purchase lines with package name and price.</td>
+    <td class="sql">SELECT p.*, bp.package_name, bp.price_per_head
+FROM purchase p
+JOIN buffet_package bp ON bp.package_id = p.package_id
+WHERE p.reservation_id = ?
+ORDER BY p.purchase_id</td>
+  </tr>
+  <tr>
+    <td>RV2</td>
+    <td>List payments for this booking.</td>
+    <td class="sql">SELECT * FROM payment
+WHERE reservation_id = ?
+ORDER BY payment_date, payment_id</td>
+  </tr>
+  <tr>
+    <td>RV3</td>
+    <td>Package dropdown for adding a line.</td>
+    <td class="sql">SELECT package_id, package_name, price_per_head, is_active
+FROM buffet_package
+ORDER BY package_name</td>
+  </tr>
+  <tr>
+    <td>RV4</td>
+    <td>Change status (pending → confirmed / cancelled, etc.).</td>
+    <td class="sql">UPDATE reservation SET status = ?
+WHERE reservation_id = ?</td>
+  </tr>
+  <tr>
+    <td>RV5</td>
+    <td>Delete reservation. Purchases and payments cascade.</td>
+    <td class="sql">DELETE FROM reservation WHERE reservation_id = ?</td>
+  </tr>
+  <tr>
+    <td>RV6</td>
+    <td>Load the package before adding or editing a line, then check the name matches the seating. Adding a line also requires is_active = TRUE (H5). Editing an existing line uses the query below.</td>
+    <td class="sql">SELECT package_id, package_name, price_per_head
+FROM buffet_package
+WHERE package_id = ?</td>
+  </tr>
+  <tr>
+    <td>RV7</td>
+    <td>Add a purchase line.</td>
+    <td class="sql">INSERT INTO purchase
+  (reservation_id, package_id, quantity, total_amount)
+VALUES (?, ?, ?, ?)</td>
+  </tr>
+  <tr>
+    <td>RV8</td>
+    <td>Old line total before edit/delete (so billed cannot fall below paid).</td>
+    <td class="sql">SELECT total_amount FROM purchase
+WHERE purchase_id = ? AND reservation_id = ?</td>
+  </tr>
+  <tr>
+    <td>RV9</td>
+    <td>Update a purchase line.</td>
+    <td class="sql">UPDATE purchase
+SET package_id = ?, quantity = ?, total_amount = ?
+WHERE purchase_id = ? AND reservation_id = ?</td>
+  </tr>
+  <tr>
+    <td>RV10</td>
+    <td>Delete a purchase line.</td>
+    <td class="sql">DELETE FROM purchase
+WHERE purchase_id = ? AND reservation_id = ?</td>
+  </tr>
+  <tr>
+    <td>RV11</td>
+    <td>Record a payment (amount cannot exceed remaining balance in PHP).</td>
+    <td class="sql">INSERT INTO payment
+  (reservation_id, amount, payment_method)
+VALUES (?, ?, ?)</td>
+  </tr>
+  <tr>
+    <td>RV12</td>
+    <td>Remove a payment.</td>
+    <td class="sql">DELETE FROM payment
+WHERE payment_id = ? AND reservation_id = ?</td>
+  </tr>
+</table>
+
+<h2>Purchases — purchases.php</h2>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="6%"><col width="26%"><col width="68%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">#</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">When / purpose</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">SQL</th>
+  </tr>
+  <tr>
+    <td>PU1</td>
+    <td>List all purchase lines with customer and package.</td>
+    <td class="sql">SELECT p.reservation_id, c.name AS customer,
+       bp.package_name AS package, p.quantity AS pax,
+       p.total_amount AS total
+FROM purchase p
+JOIN reservation r USING (reservation_id)
+JOIN customer c USING (customer_id)
+JOIN buffet_package bp USING (package_id)
+ORDER BY p.purchase_id DESC</td>
+  </tr>
+</table>
+
+<h2>Payments — payments.php</h2>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="6%"><col width="26%"><col width="68%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">#</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">When / purpose</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">SQL</th>
+  </tr>
+  <tr>
+    <td>PAY1</td>
+    <td>List all payments with the customer, newest first. Used when no filter is set.</td>
+    <td class="sql">SELECT p.reservation_id, c.name AS customer, p.amount,
+       p.payment_method AS method, p.payment_date AS paid_on
+FROM payment p
+JOIN reservation r USING (reservation_id)
+JOIN customer c USING (customer_id)
+ORDER BY p.payment_date DESC</td>
+  </tr>
+  <tr>
+    <td>PAY2</td>
+    <td>Filter button. Each condition is added only when that field is filled. A search that starts with # matches the reservation id only, with no wildcards. Otherwise the search matches the customer name or the reservation id.</td>
+    <td class="sql">SELECT p.reservation_id, c.name AS customer, p.amount,
+       p.payment_method AS method, p.payment_date AS paid_on
+FROM payment p
+JOIN reservation r USING (reservation_id)
+JOIN customer c USING (customer_id)
+WHERE p.payment_method = ?
+  AND DATE(p.payment_date) BETWEEN ? AND ?
+  AND (c.name LIKE ? OR CAST(p.reservation_id AS CHAR) LIKE ?)
+ORDER BY p.payment_date DESC</td>
+  </tr>
+</table>
+
+<h2>Reports — reports.php</h2>
+<p>Each report runs for the selected From / To dates. All use prepared parameters.</p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="6%"><col width="26%"><col width="68%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">#</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">When / purpose</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">SQL</th>
+  </tr>
+  <tr>
+    <td>RP1</td>
+    <td>Reservation billing summary (JOIN + subqueries): billed, paid, balance.</td>
+    <td class="sql">SELECT r.reservation_id, c.name, t.table_number,
+       r.reservation_date, r.reservation_time, r.status,
+       (SELECT COALESCE(SUM(total_amount),0) FROM purchase
+        WHERE reservation_id = r.reservation_id) AS billed,
+       (SELECT COALESCE(SUM(amount),0) FROM payment
+        WHERE reservation_id = r.reservation_id) AS paid,
+       (SELECT COALESCE(SUM(total_amount),0) FROM purchase
+        WHERE reservation_id = r.reservation_id) -
+       (SELECT COALESCE(SUM(amount),0) FROM payment
+        WHERE reservation_id = r.reservation_id) AS balance
+FROM reservation r
+JOIN customer c ON c.customer_id = r.customer_id
+JOIN dining_table t ON t.table_id = r.table_id
+WHERE r.reservation_date BETWEEN ? AND ?
+ORDER BY r.reservation_date, r.reservation_time</td>
+  </tr>
+  <tr>
+    <td>RP2</td>
+    <td>Daily occupancy (GROUP BY): bookings and guests per day, skip cancelled.</td>
+    <td class="sql">SELECT reservation_date, COUNT(*) AS bookings,
+       SUM(number_of_guests) AS guests
+FROM reservation
+WHERE status &lt;&gt; 'cancelled'
+  AND reservation_date BETWEEN ? AND ?
+GROUP BY reservation_date
+ORDER BY reservation_date</td>
+  </tr>
+  <tr>
+    <td>RP3</td>
+    <td>Revenue by package (JOIN + GROUP BY).</td>
+    <td class="sql">SELECT bp.package_name, SUM(p.quantity) AS heads_sold,
+       SUM(p.total_amount) AS revenue
+FROM purchase p
+JOIN buffet_package bp ON bp.package_id = p.package_id
+JOIN reservation r ON r.reservation_id = p.reservation_id
+WHERE r.status &lt;&gt; 'cancelled'
+  AND r.reservation_date BETWEEN ? AND ?
+GROUP BY bp.package_id, bp.package_name
+ORDER BY revenue DESC</td>
+  </tr>
+  <tr>
+    <td>RP4</td>
+    <td>Payments by method (GROUP BY).</td>
+    <td class="sql">SELECT payment_method, COUNT(*) AS txns, SUM(amount) AS collected
+FROM payment
+WHERE DATE(payment_date) BETWEEN ? AND ?
+GROUP BY payment_method
+ORDER BY collected DESC</td>
+  </tr>
+  <tr>
+    <td>RP5</td>
+    <td>Upcoming vs past (CASE + GROUP BY).</td>
+    <td class="sql">SELECT
+  CASE WHEN reservation_date &gt;= CURDATE()
+       THEN 'upcoming' ELSE 'past' END AS period,
+  COUNT(*) AS bookings,
+  SUM(number_of_guests) AS guests
+FROM reservation
+WHERE status &lt;&gt; 'cancelled'
+  AND reservation_date BETWEEN ? AND ?
+GROUP BY CASE WHEN reservation_date &gt;= CURDATE()
+              THEN 'upcoming' ELSE 'past' END</td>
+  </tr>
+  <tr>
+    <td>RP6</td>
+    <td>Top customers (JOIN + LEFT JOIN + GROUP BY).</td>
+    <td class="sql">SELECT c.name, COUNT(DISTINCT r.reservation_id) AS visits,
+       COALESCE(SUM(p.total_amount), 0) AS billed
+FROM customer c
+JOIN reservation r ON r.customer_id = c.customer_id
+LEFT JOIN purchase p ON p.reservation_id = r.reservation_id
+WHERE r.status &lt;&gt; 'cancelled'
+  AND r.reservation_date BETWEEN ? AND ?
+GROUP BY c.customer_id, c.name
+ORDER BY billed DESC, visits DESC</td>
+  </tr>
+  <tr>
+    <td>RP7</td>
+    <td>Cancelled bookings and lost billed amount.</td>
+    <td class="sql">SELECT r.reservation_id, c.name, r.reservation_date,
+       COALESCE((SELECT SUM(total_amount) FROM purchase
+                 WHERE reservation_id = r.reservation_id), 0) AS lost_billed
+FROM reservation r
+JOIN customer c ON c.customer_id = r.customer_id
+WHERE r.status = 'cancelled'
+  AND r.reservation_date BETWEEN ? AND ?
+ORDER BY r.reservation_date</td>
+  </tr>
+  <tr>
+    <td>RP8</td>
+    <td>Package stats: COUNT, SUM, AVG, MAX, MIN.</td>
+    <td class="sql">SELECT bp.package_name, COUNT(*) AS orders,
+       SUM(p.total_amount) AS revenue,
+       AVG(p.total_amount) AS average_sale,
+       MAX(p.total_amount) AS highest_sale,
+       MIN(p.total_amount) AS lowest_sale
+FROM purchase p
+JOIN buffet_package bp ON bp.package_id = p.package_id
+JOIN reservation r ON r.reservation_id = p.reservation_id
+WHERE r.status &lt;&gt; 'cancelled'
+  AND r.reservation_date BETWEEN ? AND ?
+GROUP BY bp.package_id, bp.package_name</td>
+  </tr>
+  <tr>
+    <td>RP9</td>
+    <td>Repeat customers (HAVING COUNT ≥ 2).</td>
+    <td class="sql">SELECT c.name, COUNT(*) AS visits
+FROM customer c
+JOIN reservation r ON r.customer_id = c.customer_id
+WHERE r.status &lt;&gt; 'cancelled'
+  AND r.reservation_date BETWEEN ? AND ?
+GROUP BY c.customer_id, c.name
+HAVING COUNT(*) &gt;= 2
+ORDER BY visits DESC</td>
+  </tr>
+  <tr>
+    <td>RP10</td>
+    <td>Customers who spent above average (HAVING + nested subquery).</td>
+    <td class="sql">SELECT c.name, SUM(p.total_amount) AS billed
+FROM customer c
+JOIN reservation r ON r.customer_id = c.customer_id
+JOIN purchase p ON p.reservation_id = r.reservation_id
+WHERE r.status &lt;&gt; 'cancelled'
+  AND r.reservation_date BETWEEN ? AND ?
+GROUP BY c.customer_id, c.name
+HAVING SUM(p.total_amount) &gt; (
+    SELECT AVG(x.total) FROM (
+        SELECT SUM(p2.total_amount) AS total
+        FROM purchase p2
+        JOIN reservation r2 ON r2.reservation_id = p2.reservation_id
+        WHERE r2.status &lt;&gt; 'cancelled'
+          AND r2.reservation_date BETWEEN ? AND ?
+        GROUP BY r2.customer_id
+    ) x
+)
+ORDER BY billed DESC</td>
+  </tr>
+</table>
+
+</body>
+</html>

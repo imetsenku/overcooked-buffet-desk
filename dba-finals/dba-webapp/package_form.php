@@ -2,11 +2,19 @@
 require_once __DIR__ . '/includes/helpers.php';
 
 $id = (int) request_str('id', '0');
+$mark = sql_mark();
 $row = $id ? q('SELECT * FROM buffet_package WHERE package_id = ?', [$id], 'Load this package for editing.')->fetch() : null;
+$sqlPackage = sql_since($mark);
 if ($id && !$row) {
     flash('Package not found.', 'err');
     redirect('packages.php');
 }
+
+$saveSql = $id
+    ? 'UPDATE buffet_package SET package_name = ?, description = ?, price_per_head = ?, is_active = ? WHERE package_id = ?'
+    : 'INSERT INTO buffet_package (package_name, description, price_per_head, is_active) VALUES (?, ?, ?, ?)';
+$saveWhy = $id ? 'Save this package name, price, and active flag.' : 'Add a new buffet package.';
+$savePreview = [sql_entry($saveSql, $id ? ['?', '?', '?', '?', $id] : ['?', '?', '?', '?'], $saveWhy)];
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $name = post('package_name');
@@ -16,25 +24,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     if (!$name || (float) $price < 0) {
         flash('Name and a non-negative price are required.', 'err');
     } else {
+        $writeMark = sql_mark();
         try {
             if ($id) {
-                q(
-                    'UPDATE buffet_package SET package_name = ?, description = ?, price_per_head = ?, is_active = ? WHERE package_id = ?',
-                    [$name, $desc, $price, $active, $id],
-                    'Save this package name, price, and active flag.'
-                );
+                q($saveSql, [$name, $desc, $price, $active, $id], $saveWhy);
                 flash('Package updated.');
+                stash_write_sql('Package updated', sql_since($writeMark));
             } else {
-                q(
-                    'INSERT INTO buffet_package (package_name, description, price_per_head, is_active) VALUES (?, ?, ?, ?)',
-                    [$name, $desc, $price, $active],
-                    'Add a new buffet package.'
-                );
+                q($saveSql, [$name, $desc, $price, $active], $saveWhy);
                 flash('Package created.');
+                stash_write_sql('Package created', sql_since($writeMark));
             }
             redirect('packages.php');
         } catch (PDOException $e) {
             flash(constraint_message($e), 'err');
+            stash_write_sql('Package save failed', sql_since($writeMark));
         }
     }
     $row = [
@@ -50,7 +54,7 @@ $nav = 'packages';
 require __DIR__ . '/includes/header.php';
 ?>
 <h1><?= $id ? 'Edit package' : 'New package' ?></h1>
-<p class="lede"><a href="packages.php">Back to list</a></p>
+<p class="lede sql-head"><a href="packages.php">Back to list</a><?php if ($id): ?> <?= sql_icon('Package record', $sqlPackage) ?><?php endif; ?></p>
 <form method="post" class="stack card">
     <label>Package name
         <input name="package_name" required value="<?= h($row['package_name'] ?? '') ?>">
@@ -69,6 +73,9 @@ require __DIR__ . '/includes/header.php';
             </select>
         </label>
     </div>
-    <button type="submit">Save</button>
+    <div class="sql-head">
+        <button type="submit">Save</button>
+        <?= sql_icon($id ? 'Update package' : 'Create package', $savePreview) ?>
+    </div>
 </form>
 <?php require __DIR__ . '/includes/footer.php'; ?>

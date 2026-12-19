@@ -2,7 +2,9 @@
 require_once __DIR__ . '/includes/helpers.php';
 
 $id = (int) request_str('id', '0');
+$mark = sql_mark();
 $existing = $id ? reservation_totals($id) : null;
+$sqlExisting = sql_since($mark);
 if ($id && !$existing) {
     flash('Reservation not found.', 'err');
     redirect('reservations.php');
@@ -13,8 +15,12 @@ if ($existing && reservation_locked($existing)) {
     redirect('reservation_view.php?id=' . $id);
 }
 
+$mark = sql_mark();
 $customers = q('SELECT customer_id, name, contact_number FROM customer ORDER BY name', [], 'List customers to pick who is booking.')->fetchAll();
+$sqlCustomers = sql_since($mark);
+$mark = sql_mark();
 $allPackages = q('SELECT * FROM buffet_package WHERE is_active = 1 ORDER BY package_name', [], 'List active buffet packages for the first purchase.')->fetchAll();
+$sqlPackages = sql_since($mark);
 
 $date = request_str('reservation_date', $existing['reservation_date'] ?? date('Y-m-d'));
 $timeRaw = request_str('reservation_time', isset($existing['reservation_time']) ? substr((string) $existing['reservation_time'], 0, 5) : '18:00');
@@ -29,7 +35,38 @@ $packages = array_values(array_filter(
     fn(array $p): bool => $seating !== null && package_matches_seating((string) $p['package_name'], $seating)
 ));
 
+$mark = sql_mark();
 $tables = available_tables($date, $time, $guests, $id > 0 ? $id : null);
+$sqlTables = sql_since($mark);
+
+$savePreview = $id
+    ? [sql_entry(
+        'UPDATE reservation
+                 SET customer_id = ?, table_id = ?, reservation_date = ?, reservation_time = ?,
+                     number_of_guests = ?, notes = ?
+                 WHERE reservation_id = ?',
+        ['?', '?', '?', '?', '?', '?', $id],
+        'Save the booking customer, table, date, time, guests, and notes.'
+    )]
+    : [
+        sql_entry(
+            'INSERT INTO customer (name, contact_number, email) VALUES (?, ?, ?)',
+            ['?', '?', '?'],
+            'Create a new customer while making this booking. Runs only when Register new customer is selected.'
+        ),
+        sql_entry(
+            'INSERT INTO reservation
+                (customer_id, table_id, reservation_date, reservation_time, number_of_guests, status, notes)
+             VALUES (?, ?, ?, ?, ?, \'pending\', ?)',
+            ['?', '?', '?', '?', '?', '?'],
+            'Create a pending reservation for this customer and table seating.'
+        ),
+        sql_entry(
+            'INSERT INTO purchase (reservation_id, package_id, quantity, total_amount) VALUES (?, ?, ?, ?)',
+            ['?', '?', '?', '?'],
+            'Add the first package line and store quantity times price as the total.'
+        ),
+    ];
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && post('action') === 'save') {
     $customerMode = post('customer_mode', 'existing');
@@ -38,6 +75,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && post('action') === 'save') 
     $notes = post('notes', '');
     $packageId = (int) post('package_id', '0');
     $qty = (int) post('quantity', (string) $guests);
+    $writeMark = sql_mark();
 
     try {
         if (($customerMode !== 'new' && $customerId < 1) || $tableId < 1) {
@@ -77,6 +115,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && post('action') === 'save') 
             );
             db()->commit();
             flash('Reservation updated.');
+            stash_write_sql('Reservation updated', sql_since($writeMark));
             redirect('reservation_view.php?id=' . $id);
         }
 
@@ -100,17 +139,20 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && post('action') === 'save') 
         );
         db()->commit();
         flash('Reservation created as pending.');
+        stash_write_sql('Reservation created', sql_since($writeMark));
         redirect('reservation_view.php?id=' . $newId);
     } catch (PDOException $e) {
         if (db()->inTransaction()) {
             db()->rollBack();
         }
         flash(constraint_message($e), 'err');
+        stash_write_sql('Reservation save failed', sql_since($writeMark));
     } catch (RuntimeException $e) {
         if (db()->inTransaction()) {
             db()->rollBack();
         }
         flash($e->getMessage(), 'err');
+        stash_write_sql('Reservation save failed', sql_since($writeMark));
     }
 }
 
@@ -119,7 +161,7 @@ $nav = 'reservations';
 require __DIR__ . '/includes/header.php';
 ?>
 <h1><?= $id ? 'Edit reservation' : 'New reservation' ?></h1>
-<p class="lede"><a href="reservations.php">Back to list</a>. Set date, time, and guests then refresh tables.</p>
+<p class="lede sql-head"><a href="reservations.php">Back to list</a>. Set date, time, and guests then refresh tables.<?php if ($id): ?> <?= sql_icon('Reservation record', $sqlExisting) ?><?php endif; ?></p>
 
 <form method="post" class="stack">
     <?php if ($id): ?><input type="hidden" name="id" value="<?= $id ?>"><?php endif; ?>
@@ -133,7 +175,7 @@ require __DIR__ . '/includes/header.php';
 
 
     <fieldset>
-        <legend>Customer</legend>
+        <legend class="sql-head">Customer <?= sql_icon('Customer list', $sqlCustomers) ?></legend>
         <?php if (!$id): ?>
         <label>Mode
             <select name="customer_mode" id="customer_mode">
@@ -193,14 +235,28 @@ require __DIR__ . '/includes/header.php';
     <?php endif; ?>
 
     <fieldset>
-        <legend>Table for <?= h($date) ?> at <?= h(substr($time, 0, 5)) ?><?= $seating ? ' · ' . h($seating) : '' ?> · <?= $guests ?> guest(s)</legend>
+        <?php
+        $sqlFloor = $sqlTables;
+        $floorHtml = '';
+        $picked = (int) post('table_id', (string) ($existing['table_id'] ?? 0));
+        if ($seating && $tables) {
+            $mark = sql_mark();
+            $tableMode = 'pick';
+            $freeIds = array_column($tables, 'table_id');
+            $bookedByTable = seating_bookings($date, $time, $id > 0 ? $id : null);
+            ob_start();
+            require __DIR__ . '/includes/floor.php';
+            $floorHtml = ob_get_clean();
+            $sqlFloor = array_merge($sqlTables, sql_since($mark));
+        }
+        ?>
+        <legend class="sql-head">Table for <?= h($date) ?> at <?= h(substr($time, 0, 5)) ?><?= $seating ? ' · ' . h($seating) : '' ?> · <?= $guests ?> guest(s) <?= sql_icon('Available tables', $sqlFloor) ?></legend>
         <?php if (!$seating): ?>
             <p class="empty">Choose a time from 11:30 to 23:30. Lunch runs until 18:00 and dinner starts at 18:00.</p>
         <?php elseif (!$tables): ?>
             <p class="empty">No table is free for this <?= h($seating) ?> seating and party size.</p>
         <?php else: ?>
-            <?php $picked = (int) post('table_id', (string) ($existing['table_id'] ?? 0)); ?>
-            <?php $tableMode = 'pick'; $freeIds = array_column($tables, 'table_id'); $bookedByTable = seating_bookings($date, $time, $id > 0 ? $id : null); require __DIR__ . '/includes/floor.php'; ?>
+            <?= $floorHtml ?>
         <?php endif; ?>
         <label>Notes
             <textarea name="notes"><?= h(post('notes', $existing['notes'] ?? '')) ?></textarea>
@@ -209,7 +265,7 @@ require __DIR__ . '/includes/header.php';
 
     <?php if (!$id): ?>
     <fieldset>
-        <legend>First package<?= $seating ? ' · ' . h($seating === 'lunch' ? 'Lunch Buffet' : 'Dinner Buffet') : '' ?></legend>
+        <legend class="sql-head">First package<?= $seating ? ' · ' . h($seating === 'lunch' ? 'Lunch Buffet' : 'Dinner Buffet') : '' ?> <?= sql_icon('Package list', $sqlPackages) ?></legend>
         <div class="grid-2">
             <label>Package
                 <select name="package_id" required>
@@ -227,6 +283,9 @@ require __DIR__ . '/includes/header.php';
     </fieldset>
     <?php endif; ?>
 
-    <button type="submit" name="action" value="save" <?= !$tables ? 'disabled' : '' ?>><?= $id ? 'Save changes' : 'Create pending reservation' ?></button>
+    <div class="sql-head">
+        <button type="submit" name="action" value="save" <?= !$tables ? 'disabled' : '' ?>><?= $id ? 'Save changes' : 'Create pending reservation' ?></button>
+        <?= sql_icon($id ? 'Update reservation' : 'Create reservation', $savePreview) ?>
+    </div>
 </form>
 <?php require __DIR__ . '/includes/footer.php'; ?>

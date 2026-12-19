@@ -79,6 +79,134 @@ function q(string $sql, array $params = [], string $why = ''): PDOStatement
     return $stmt;
 }
 
+function sql_mark(): int
+{
+    return count($GLOBALS['_sql_log'] ?? []);
+}
+
+function sql_since(int $mark): array
+{
+    return array_values(array_slice($GLOBALS['_sql_log'] ?? [], $mark));
+}
+
+function sql_literal(mixed $value): string
+{
+    if ($value === null) {
+        return 'NULL';
+    }
+    if (is_bool($value)) {
+        return $value ? '1' : '0';
+    }
+    if (is_int($value) || is_float($value)) {
+        return (string) $value;
+    }
+    $text = (string) $value;
+    if ($text === '?') {
+        return '?';
+    }
+    return "'" . str_replace(["\\", "'"], ["\\\\", "''"], $text) . "'";
+}
+
+function sql_filled(string $sql, array $params): string
+{
+    $params = array_values($params);
+    $out = '';
+    $i = 0;
+    $len = strlen($sql);
+    $quote = null;
+    for ($p = 0; $p < $len; $p++) {
+        $ch = $sql[$p];
+        if ($quote !== null) {
+            $out .= $ch;
+            if ($ch === '\\' && $p + 1 < $len) {
+                $out .= $sql[++$p];
+                continue;
+            }
+            if ($ch === $quote) {
+                if ($p + 1 < $len && $sql[$p + 1] === $quote) {
+                    $out .= $sql[++$p];
+                    continue;
+                }
+                $quote = null;
+            }
+            continue;
+        }
+        if ($ch === "'" || $ch === '"') {
+            $quote = $ch;
+            $out .= $ch;
+            continue;
+        }
+        if ($ch === '?') {
+            $out .= $i < count($params) ? sql_literal($params[$i++]) : '?';
+            continue;
+        }
+        $out .= $ch;
+    }
+    return $out;
+}
+
+function sql_shown(array $entry): string
+{
+    $sql = (string) ($entry['sql'] ?? '');
+    if (!empty($entry['preview'])) {
+        return $sql;
+    }
+    return sql_filled($sql, $entry['params'] ?? []);
+}
+
+function sql_icon(string $title, array $entries): string
+{
+    if (!$entries) {
+        return '';
+    }
+    $shown = [];
+    foreach (array_values($entries) as $entry) {
+        $entry['sql'] = sql_shown($entry);
+        $shown[] = $entry;
+    }
+    $payload = json_encode(
+        ['title' => $title, 'entries' => $shown],
+        JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+    );
+    return '<button type="button" class="sql-icon" data-sql="' . h((string) $payload) . '" aria-label="Show SQL for ' . h($title) . '" title="Show SQL">'
+        . '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">'
+        . '<ellipse cx="12" cy="6" rx="7" ry="3" fill="none" stroke="currentColor" stroke-width="1.8"/>'
+        . '<path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6" fill="none" stroke="currentColor" stroke-width="1.8"/>'
+        . '<path d="M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" fill="none" stroke="currentColor" stroke-width="1.8"/>'
+        . '</svg></button>';
+}
+
+function sql_entry(string $sql, array $params = [], string $why = ''): array
+{
+    return [
+        'sql' => $sql,
+        'params' => $params,
+        'why' => $why !== '' ? $why : 'Runs this statement.',
+        'preview' => true,
+    ];
+}
+
+function stash_write_sql(string $title, array $entries): void
+{
+    if (!$entries) {
+        return;
+    }
+    $_SESSION['write_sql'] = [
+        'title' => $title,
+        'entries' => array_values($entries),
+    ];
+}
+
+function take_write_sql(): ?array
+{
+    if (empty($_SESSION['write_sql']) || !is_array($_SESSION['write_sql'])) {
+        return null;
+    }
+    $write = $_SESSION['write_sql'];
+    unset($_SESSION['write_sql']);
+    return $write;
+}
+
 function constraint_message(PDOException $e): string
 {
     $m = $e->getMessage();

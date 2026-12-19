@@ -91,8 +91,25 @@ input[type=radio],input[type=checkbox]{width:auto}
 .stack{display:grid;gap:12px}.split,.grid-2,.grid-3{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
 .badge{padding:2px 11px;border-radius:99px;font-size:12px;font-weight:600;text-transform:capitalize;background:#f4aa3a33;color:var(--warn)}
 .badge-confirmed,.badge-completed,.badge-paid{background:#2f9e4422;color:var(--ok)}.badge-cancelled,.badge-unpaid{background:#c2255c22;color:var(--bad)}
-.flash{padding:12px 16px;border-radius:14px;margin-top:18px;background:#2f9e4422;color:var(--ok)}.flash-err{background:#c2255c22;color:var(--bad)}
+.flash{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px;border-radius:14px;margin-top:18px;background:#2f9e4422;color:var(--ok)}.flash-err{background:#c2255c22;color:var(--bad)}
+.actions form,.menu-actions form{display:inline-flex;align-items:center;gap:6px}
 .sql-panel{margin-top:24px}.sql-panel summary,.rep summary{cursor:pointer;font-weight:600}
+.sql-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sec .sql-head{justify-content:center}
+button.sql-icon{flex:none;display:inline-grid;place-items:center;width:26px;height:26px;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--mar2);cursor:pointer;vertical-align:middle}
+button.sql-icon:hover,button.sql-icon:focus-visible{border-color:var(--gold);color:var(--mar);outline:none}
+.cards .card,.hl .q,.rep{position:relative}
+.cards .card button.sql-icon,.hl .q button.sql-icon{position:absolute;top:10px;right:10px}
+.cards .card:nth-child(4n+1) button.sql-icon,.hl .q.dk button.sql-icon{background:#ffffff18;border-color:#f4aa3a66;color:var(--gold2)}
+.card .k{padding-right:28px}
+.sql-modal{border:1px solid var(--gold);border-radius:22px;background:var(--bg);color:var(--ink);padding:20px;width:min(720px,94vw);max-height:86vh}
+.sql-modal::backdrop{background:#2a0808aa}
+.sql-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.sql-modal-head h2{margin:0;font-size:22px}
+.sql-modal-close{padding:6px 14px;font-size:13px}
+.sql-modal-body{overflow:auto;max-height:68vh}
+.sql-modal .sql-label{font-weight:600;margin-top:10px}
+.sql-modal .sql-params{color:var(--mut);font-size:13px;margin-top:6px}
 .floor{display:flex;flex-wrap:wrap;gap:8px}
 .seat{display:grid;justify-items:center;min-width:104px;padding:8px;border:1px solid var(--gold);border-radius:16px;background:var(--card);color:var(--ink)}
 .seat.taken{opacity:.45;border-color:var(--line)}

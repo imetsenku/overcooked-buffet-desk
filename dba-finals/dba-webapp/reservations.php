@@ -54,7 +54,9 @@ if ($qtext !== '') {
 }
 $sql .= ' ORDER BY r.reservation_date, r.reservation_time';
 $why = 'List reservations in the date range with customer, table, status, billed, and paid.';
+$mark = sql_mark();
 $rows = q($sql, $params, $why)->fetchAll();
+$sqlReservations = sql_since($mark);
 
 $pageTitle = 'Reservations';
 $nav = 'reservations';
@@ -63,7 +65,7 @@ require __DIR__ . '/includes/header.php';
 <div class="row">
     <div>
         <h1>Reservations</h1>
-        <p class="lede">Bookings with customer and table (not raw IDs).</p>
+        <p class="lede sql-head">Bookings with customer and table (not raw IDs). <?= sql_icon('Reservations', $sqlReservations) ?></p>
     </div>
     <a class="btn" href="reservation_form.php">New reservation</a>
 </div>

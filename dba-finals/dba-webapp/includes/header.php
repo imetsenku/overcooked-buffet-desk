@@ -42,6 +42,14 @@ function chips(array $cats, string $on): void {
 <?php endif; ?>
 <div class="sheet"><main class="wrap">
 <?php if ($nav !== 'dashboard') { chips($cats, $nav); } ?>
-<?php $flash = take_flash(); if ($flash): ?>
-    <div class="flash flash-<?= h($flash['type']) ?>"><?= h($flash['message']) ?></div>
+<?php
+$flash = take_flash();
+$writeSql = take_write_sql();
+$GLOBALS['_write_sql'] = $writeSql;
+if ($flash):
+?>
+    <div class="flash flash-<?= h($flash['type']) ?>">
+        <span><?= h($flash['message']) ?></span>
+        <?php if ($writeSql): ?><?= sql_icon($writeSql['title'] ?? 'Write SQL', $writeSql['entries'] ?? []) ?><?php endif; ?>
+    </div>
 <?php endif; ?>

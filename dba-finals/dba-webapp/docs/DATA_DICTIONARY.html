@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Data Dictionary – buffet_reservation</title>
+<style>
+  body { font-family: "Times New Roman", Times, serif; font-size: 11pt; color: #222; line-height: 1.35; max-width: 720px; margin: 24px auto; }
+  h1 { font-size: 16pt; margin: 0 0 8px; font-weight: 700; }
+  h2 { font-size: 12.5pt; margin: 18px 0 6px; font-weight: 700; border-bottom: 1px solid #000; padding-bottom: 3px; color: #000; }
+  p { margin: 0 0 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 9pt; margin: 0 0 12px; table-layout: fixed; font-family: "Times New Roman", Times, serif; }
+  th { background: #000; color: #fff; font-weight: 600; text-align: left; padding: 4px 6px; border: 1px solid #000; }
+  td { padding: 3px 6px; border: 1px solid #000; vertical-align: top; word-wrap: break-word; }
+  tr:nth-child(even) td { background: #f3f5f8; }
+</style>
+</head>
+<body>
+
+<h1>Data Dictionary: buffet_reservation</h1>
+<p>OverCooked / Buffet Desk. Source: sql/buffet_reservation.sql. MySQL 8, InnoDB, utf8mb4_0900_ai_ci. Six tables. Staff-facing PHP app, no login.</p>
+
+<h2>1. Database identification</h2>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="28%"><col width="72%">
+  <tr><th style="background:#000;color:#fff;padding:4px 6px;">Item</th><th style="background:#000;color:#fff;padding:4px 6px;">Value</th></tr>
+  <tr><td>Database name</td><td>buffet_reservation</td></tr>
+  <tr><td>DBMS</td><td>MySQL 8 (PHP 8 PDO)</td></tr>
+  <tr><td>Storage engine</td><td>InnoDB</td></tr>
+  <tr><td>Charset / collation</td><td>utf8mb4 / utf8mb4_0900_ai_ci</td></tr>
+  <tr><td>Purpose</td><td>Staff desk: guests, tables, packages, bookings, line items, payments</td></tr>
+  <tr><td>Schema file</td><td>dba-finals/dba-webapp/sql/buffet_reservation.sql</td></tr>
+  <tr><td>Re-run behavior</td><td>Drops all six tables in reverse dependency order, then recreates and reseeds</td></tr>
+</table>
+
+<h2>2. Entity inventory and relationships</h2>
+<p>customer and dining_table feed reservation. reservation has many purchase and payment rows. purchase also references buffet_package.</p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="28%"><col width="72%">
+  <tr><th style="background:#000;color:#fff;padding:4px 6px;">Table</th><th style="background:#000;color:#fff;padding:4px 6px;">Role</th></tr>
+  <tr><td>customer</td><td>Guest who books</td></tr>
+  <tr><td>dining_table</td><td>Physical table and seat count</td></tr>
+  <tr><td>buffet_package</td><td>Buffet offering priced per head</td></tr>
+  <tr><td>reservation</td><td>Booking: one customer, one table, one date, and one lunch or dinner seating</td></tr>
+  <tr><td>purchase</td><td>Package line on a reservation</td></tr>
+  <tr><td>payment</td><td>Money against a reservation (partial OK)</td></tr>
+</table>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="22%"><col width="22%"><col width="18%"><col width="38%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Parent</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Child</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Cardinality</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Join</th>
+  </tr>
+  <tr><td>customer</td><td>reservation</td><td>1 : N</td><td>customer_id</td></tr>
+  <tr><td>dining_table</td><td>reservation</td><td>1 : N</td><td>table_id</td></tr>
+  <tr><td>reservation</td><td>purchase</td><td>1 : N</td><td>reservation_id</td></tr>
+  <tr><td>buffet_package</td><td>purchase</td><td>1 : N</td><td>package_id</td></tr>
+  <tr><td>reservation</td><td>payment</td><td>1 : N</td><td>reservation_id</td></tr>
+</table>
+
+<h2>3. Table: customer</h2>
+<p>Guests who make reservations. Email is optional but unique when present. Delete is blocked while the customer has reservations (ON DELETE RESTRICT).</p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="18%"><col width="18%"><col width="8%"><col width="16%"><col width="10%"><col width="30%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Column</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Data type</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Null</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Default</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Key</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Description</th>
+  </tr>
+  <tr><td>customer_id</td><td>INT UNSIGNED</td><td>NO</td><td>AUTO_INCREMENT</td><td>PK</td><td>Surrogate primary key.</td></tr>
+  <tr><td>name</td><td>VARCHAR(100)</td><td>NO</td><td>—</td><td></td><td>Guest full name.</td></tr>
+  <tr><td>contact_number</td><td>VARCHAR(20)</td><td>NO</td><td>—</td><td></td><td>Phone, stored as text.</td></tr>
+  <tr><td>email</td><td>VARCHAR(100)</td><td>YES</td><td>NULL</td><td>UNIQUE</td><td>Optional unique email.</td></tr>
+  <tr><td>created_at</td><td>TIMESTAMP</td><td>YES*</td><td>CURRENT_TIMESTAMP</td><td></td><td>Row created. *MySQL shows nullable.</td></tr>
+</table>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="34%"><col width="33%"><col width="33%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Index</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Type</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Columns</th>
+  </tr>
+  <tr><td>PRIMARY</td><td>Primary</td><td>customer_id</td></tr>
+  <tr><td>email</td><td>Unique</td><td>email</td></tr>
+</table>
+
+<h2>4. Table: dining_table</h2>
+<p>Physical tables. Capacity must be greater than zero. Table numbers are unique (e.g. T4-01). Delete is blocked while any reservation references the table.</p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="18%"><col width="18%"><col width="8%"><col width="16%"><col width="10%"><col width="30%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Column</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Data type</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Null</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Default</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Key</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Description</th>
+  </tr>
+  <tr><td>table_id</td><td>INT UNSIGNED</td><td>NO</td><td>AUTO_INCREMENT</td><td>PK</td><td>Surrogate primary key.</td></tr>
+  <tr><td>table_number</td><td>VARCHAR(10)</td><td>NO</td><td>—</td><td>UNIQUE</td><td>Staff table code (e.g. T6-01).</td></tr>
+  <tr><td>capacity</td><td>TINYINT UNSIGNED</td><td>NO</td><td>—</td><td>CHECK</td><td>Seats. dining_table_chk_1: capacity &gt; 0.</td></tr>
+</table>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="34%"><col width="33%"><col width="33%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Index</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Type</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Columns</th>
+  </tr>
+  <tr><td>PRIMARY</td><td>Primary</td><td>table_id</td></tr>
+  <tr><td>table_number</td><td>Unique</td><td>table_number</td></tr>
+</table>
+<p>Seed: 8×4-seat (T4-01–T4-08), 6×6-seat (T6-01–T6-06), 4×10-seat (T10-01–T10-04), 2×14-seat (T14-01, T14-02). Total 20 tables.</p>
+
+<h2>5. Table: buffet_package</h2>
+<p>Buffet offerings priced per head. Packages used on purchases cannot be deleted (ON DELETE RESTRICT). Set is_active = 0 instead.</p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="18%"><col width="18%"><col width="8%"><col width="16%"><col width="10%"><col width="30%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Column</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Data type</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Null</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Default</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Key</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Description</th>
+  </tr>
+  <tr><td>package_id</td><td>INT UNSIGNED</td><td>NO</td><td>AUTO_INCREMENT</td><td>PK</td><td>Surrogate primary key.</td></tr>
+  <tr><td>package_name</td><td>VARCHAR(100)</td><td>NO</td><td>—</td><td>UNIQUE</td><td>Catalog name (e.g. Lunch Buffet).</td></tr>
+  <tr><td>description</td><td>VARCHAR(255)</td><td>YES</td><td>NULL</td><td></td><td>Short description.</td></tr>
+  <tr><td>price_per_head</td><td>DECIMAL(10,2)</td><td>NO</td><td>—</td><td>CHECK</td><td>Pesos per guest. buffet_package_chk_1: ≥ 0.</td></tr>
+  <tr><td>is_active</td><td>BOOLEAN / TINYINT(1)</td><td>NO</td><td>TRUE / 1</td><td></td><td>1 = in catalog; 0 = hidden from new bookings.</td></tr>
+</table>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="34%"><col width="33%"><col width="33%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Index</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Type</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Columns</th>
+  </tr>
+  <tr><td>PRIMARY</td><td>Primary</td><td>package_id</td></tr>
+  <tr><td>package_name</td><td>Unique</td><td>package_name</td></tr>
+</table>
+
+<h2>6. Table: reservation</h2>
+<p>One customer books one table for one date and one seating. Lunch is 11:30 until 18:00. Dinner is 18:00 through 23:30. Unique key uq_table_seating blocks a second pending or confirmed booking for the same table, date, and seating. Lunch and dinner on the same table the same day are allowed. Deleting a reservation cascades to purchase and payment.</p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="18%"><col width="20%"><col width="8%"><col width="16%"><col width="10%"><col width="28%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Column</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Data type</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Null</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Default</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Key</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Description</th>
+  </tr>
+  <tr><td>reservation_id</td><td>INT UNSIGNED</td><td>NO</td><td>AUTO_INCREMENT</td><td>PK</td><td>Surrogate primary key.</td></tr>
+  <tr><td>customer_id</td><td>INT UNSIGNED</td><td>NO</td><td>—</td><td>FK</td><td>References customer.customer_id.</td></tr>
+  <tr><td>table_id</td><td>INT UNSIGNED</td><td>NO</td><td>—</td><td>FK, UQ</td><td>References dining_table.table_id. Part of uq_table_seating.</td></tr>
+  <tr><td>reservation_date</td><td>DATE</td><td>NO</td><td>—</td><td>UQ</td><td>Seating date. Part of uq_table_seating.</td></tr>
+  <tr><td>reservation_time</td><td>TIME</td><td>NO</td><td>—</td><td></td><td>Arrival time. Picks lunch or dinner; not part of the unique key.</td></tr>
+  <tr><td>number_of_guests</td><td>TINYINT UNSIGNED</td><td>NO</td><td>—</td><td>CHECK</td><td>Party size &gt; 0. App: ≤ table capacity.</td></tr>
+  <tr><td>status</td><td>ENUM (see §11)</td><td>NO</td><td>'pending'</td><td></td><td>pending and confirmed hold the seating. completed and cancelled release it.</td></tr>
+  <tr><td>notes</td><td>VARCHAR(255)</td><td>YES</td><td>NULL</td><td></td><td>Optional staff notes.</td></tr>
+  <tr><td>created_at</td><td>TIMESTAMP</td><td>YES*</td><td>CURRENT_TIMESTAMP</td><td></td><td>Row created.</td></tr>
+  <tr><td>active_seating</td><td>VARCHAR(6)</td><td>YES</td><td>GENERATED STORED</td><td>UQ</td><td>lunch, dinner, or NULL. MySQL fills this; inserts do not set it.</td></tr>
+</table>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="34%"><col width="22%"><col width="44%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Index</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Type</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Columns</th>
+  </tr>
+  <tr><td>PRIMARY</td><td>Primary</td><td>reservation_id</td></tr>
+  <tr><td>uq_table_seating</td><td>Unique</td><td>table_id, reservation_date, active_seating</td></tr>
+  <tr><td>fk_reservation_customer</td><td>Non-unique</td><td>customer_id</td></tr>
+</table>
+<p>active_seating is generated from status and reservation_time:</p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="42%"><col width="58%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Condition</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">active_seating</th>
+  </tr>
+  <tr><td>status is completed or cancelled</td><td>NULL. The row does not hold the table.</td></tr>
+  <tr><td>11:30:00 ≤ reservation_time &lt; 18:00:00</td><td>lunch</td></tr>
+  <tr><td>18:00:00 ≤ reservation_time ≤ 23:30:00</td><td>dinner</td></tr>
+  <tr><td>Any other time</td><td>NULL. The app refuses these times.</td></tr>
+</table>
+<p>MySQL allows many NULLs in a unique index, so several completed or cancelled rows can share a table and date. A second pending or confirmed row for the same table, date, and seating fails.</p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="28%"><col width="16%"><col width="24%"><col width="16%"><col width="16%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Foreign key</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Column</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">References</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">ON UPDATE</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">ON DELETE</th>
+  </tr>
+  <tr><td>fk_reservation_customer</td><td>customer_id</td><td>customer(customer_id)</td><td>CASCADE</td><td>RESTRICT</td></tr>
+  <tr><td>fk_reservation_table</td><td>table_id</td><td>dining_table(table_id)</td><td>CASCADE</td><td>RESTRICT</td></tr>
+</table>
+
+<h2>7. Table: purchase</h2>
+<p>Package lines on a reservation. total_amount is stored. The app sets it to quantity × price_per_head. Deleting a reservation cascades to purchases.</p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="18%"><col width="18%"><col width="8%"><col width="16%"><col width="10%"><col width="30%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Column</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Data type</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Null</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Default</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Key</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Description</th>
+  </tr>
+  <tr><td>purchase_id</td><td>INT UNSIGNED</td><td>NO</td><td>AUTO_INCREMENT</td><td>PK</td><td>Surrogate primary key.</td></tr>
+  <tr><td>reservation_id</td><td>INT UNSIGNED</td><td>NO</td><td>—</td><td>FK</td><td>References reservation.reservation_id.</td></tr>
+  <tr><td>package_id</td><td>INT UNSIGNED</td><td>NO</td><td>—</td><td>FK</td><td>References buffet_package.package_id.</td></tr>
+  <tr><td>quantity</td><td>SMALLINT UNSIGNED</td><td>NO</td><td>—</td><td>CHECK</td><td>Heads. purchase_chk_1: quantity &gt; 0.</td></tr>
+  <tr><td>total_amount</td><td>DECIMAL(10,2)</td><td>NO</td><td>—</td><td></td><td>Stored line total (qty × price).</td></tr>
+</table>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="34%"><col width="33%"><col width="33%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Index</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Type</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Columns</th>
+  </tr>
+  <tr><td>PRIMARY</td><td>Primary</td><td>purchase_id</td></tr>
+  <tr><td>fk_purchase_reservation</td><td>Non-unique</td><td>reservation_id</td></tr>
+  <tr><td>fk_purchase_package</td><td>Non-unique</td><td>package_id</td></tr>
+</table>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="28%"><col width="16%"><col width="24%"><col width="16%"><col width="16%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Foreign key</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Column</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">References</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">ON UPDATE</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">ON DELETE</th>
+  </tr>
+  <tr><td>fk_purchase_reservation</td><td>reservation_id</td><td>reservation(reservation_id)</td><td>CASCADE</td><td>CASCADE</td></tr>
+  <tr><td>fk_purchase_package</td><td>package_id</td><td>buffet_package(package_id)</td><td>CASCADE</td><td>RESTRICT</td></tr>
+</table>
+
+<h2>8. Table: payment</h2>
+<p>Money received against a reservation. Partial payments allowed. Balance = billed − paid (not stored). Deleting a reservation cascades to payments.</p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="18%"><col width="22%"><col width="8%"><col width="16%"><col width="10%"><col width="26%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Column</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Data type</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Null</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Default</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Key</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Description</th>
+  </tr>
+  <tr><td>payment_id</td><td>INT UNSIGNED</td><td>NO</td><td>AUTO_INCREMENT</td><td>PK</td><td>Surrogate primary key.</td></tr>
+  <tr><td>reservation_id</td><td>INT UNSIGNED</td><td>NO</td><td>—</td><td>FK</td><td>References reservation.reservation_id.</td></tr>
+  <tr><td>amount</td><td>DECIMAL(10,2)</td><td>NO</td><td>—</td><td>CHECK</td><td>Pesos received. payment_chk_1: amount &gt; 0.</td></tr>
+  <tr><td>payment_method</td><td>ENUM (see §11)</td><td>NO</td><td>—</td><td></td><td>cash, card, gcash, bank_transfer.</td></tr>
+  <tr><td>payment_date</td><td>DATETIME</td><td>NO</td><td>CURRENT_TIMESTAMP</td><td></td><td>When payment was recorded.</td></tr>
+</table>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="34%"><col width="33%"><col width="33%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Index</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Type</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Columns</th>
+  </tr>
+  <tr><td>PRIMARY</td><td>Primary</td><td>payment_id</td></tr>
+  <tr><td>fk_payment_reservation</td><td>Non-unique</td><td>reservation_id</td></tr>
+</table>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="28%"><col width="16%"><col width="24%"><col width="16%"><col width="16%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Foreign key</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Column</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">References</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">ON UPDATE</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">ON DELETE</th>
+  </tr>
+  <tr><td>fk_payment_reservation</td><td>reservation_id</td><td>reservation(reservation_id)</td><td>CASCADE</td><td>CASCADE</td></tr>
+</table>
+
+<h2>9. CHECK constraints</h2>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="28%"><col width="36%"><col width="36%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Table</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Constraint</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Rule</th>
+  </tr>
+  <tr><td>dining_table</td><td>dining_table_chk_1</td><td>capacity &gt; 0</td></tr>
+  <tr><td>buffet_package</td><td>buffet_package_chk_1</td><td>price_per_head ≥ 0</td></tr>
+  <tr><td>reservation</td><td>reservation_chk_1</td><td>number_of_guests &gt; 0</td></tr>
+  <tr><td>purchase</td><td>purchase_chk_1</td><td>quantity &gt; 0</td></tr>
+  <tr><td>payment</td><td>payment_chk_1</td><td>amount &gt; 0</td></tr>
+</table>
+
+<h2>10. Referential actions</h2>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="34%"><col width="28%"><col width="38%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Action</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">SQL result</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">App behavior</th>
+  </tr>
+  <tr><td>Delete customer with reservations</td><td>RESTRICT — fails</td><td>Blocked while reservations exist.</td></tr>
+  <tr><td>Delete table with reservations</td><td>RESTRICT — fails</td><td>Blocked while reservations exist.</td></tr>
+  <tr><td>Delete package used on a purchase</td><td>RESTRICT — fails</td><td>Deactivate instead of delete.</td></tr>
+  <tr><td>Second active booking for the same table, date, and seating</td><td>Unique uq_table_seating — fails</td><td>“This table is already reserved for that seating.”</td></tr>
+  <tr><td>Lunch and dinner on the same table the same day</td><td>Allowed</td><td>Different active_seating values.</td></tr>
+  <tr><td>Mark pending or confirmed as completed or cancelled</td><td>active_seating becomes NULL</td><td>That seating is free immediately, even if the party finishes early.</td></tr>
+  <tr><td>Delete a reservation</td><td>CASCADE purchase, payment</td><td>Prefer cancel so reports keep history.</td></tr>
+</table>
+
+<h2>11. Enumerated domains</h2>
+<p><b>reservation.status</b></p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="22%"><col width="46%"><col width="32%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Value</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Meaning</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Typical next step</th>
+  </tr>
+  <tr><td>pending</td><td>Created, not yet confirmed (default). Holds the seating.</td><td>Confirm or cancel</td></tr>
+  <tr><td>confirmed</td><td>Holds the seating for the guest.</td><td>Complete or cancel</td></tr>
+  <tr><td>completed</td><td>Service finished. Seating released at once; locked in UI.</td><td>Keep for reports</td></tr>
+  <tr><td>cancelled</td><td>Booking released at once; locked in UI.</td><td>Keep for reports</td></tr>
+</table>
+<p><b>payment.payment_method</b></p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="28%"><col width="72%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Value</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Meaning</th>
+  </tr>
+  <tr><td>cash</td><td>Cash at the desk</td></tr>
+  <tr><td>card</td><td>Credit / debit card</td></tr>
+  <tr><td>gcash</td><td>GCash e-wallet</td></tr>
+  <tr><td>bank_transfer</td><td>Bank transfer</td></tr>
+</table>
+<p><b>buffet_package.is_active</b></p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="28%"><col width="72%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Stored value</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Meaning</th>
+  </tr>
+  <tr><td>1 / TRUE</td><td>Offered in the booking catalog</td></tr>
+  <tr><td>0 / FALSE</td><td>Hidden from new bookings; historical purchases stay valid</td></tr>
+</table>
+
+<h2>12. Application-level rules (not in SQL)</h2>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="6%"><col width="62%"><col width="32%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">#</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Rule</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Where</th>
+  </tr>
+  <tr><td>1</td><td>number_of_guests ≤ dining_table.capacity</td><td>Reservation form</td></tr>
+  <tr><td>2</td><td>total_amount = quantity × price_per_head on save</td><td>Purchase save</td></tr>
+  <tr><td>3</td><td>Only pending and confirmed rows hold a seating. Completed and cancelled store NULL and do not block another booking.</td><td>available_tables()</td></tr>
+  <tr><td>4</td><td>New payments cannot exceed billed − paid</td><td>Payment save</td></tr>
+  <tr><td>5</td><td>Prefer cancel over delete so reports keep history</td><td>Reservation detail</td></tr>
+  <tr><td>6</td><td>Deactivate packages (is_active = 0) instead of deleting used ones</td><td>Packages list</td></tr>
+  <tr><td>7</td><td>Completed/cancelled reservations are locked (no slot, purchase, or payment edits)</td><td>reservation_locked()</td></tr>
+  <tr><td>8</td><td>Arrival time must be 11:30–23:30. Before 18:00 is lunch. From 18:00 is dinner.</td><td>Reservation form</td></tr>
+  <tr><td>9</td><td>The package name must match the seating: Lunch Buffet for lunch, Dinner Buffet for dinner.</td><td>assert_package_matches_seating()</td></tr>
+</table>
+
+<h2>13. Derived amounts (not stored)</h2>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="22%"><col width="46%"><col width="32%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Name</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Formula</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Used on</th>
+  </tr>
+  <tr><td>Billed</td><td>SUM(purchase.total_amount)</td><td>Dashboard, view, reports</td></tr>
+  <tr><td>Paid</td><td>SUM(payment.amount)</td><td>Dashboard, view, reports</td></tr>
+  <tr><td>Balance</td><td>billed − paid</td><td>Unpaid counts, payment cap</td></tr>
+  <tr><td>Payment state</td><td>unpaid / partial / paid / overpaid</td><td>UI badges</td></tr>
+</table>
+
+<h2>14. Seed data</h2>
+<p>Re-running the SQL script wipes live data. Guests are fictional. Names, phones, and emails are listed in sql/buffet_reservation.sql (Ana Reyes through Zachary De Leon). Six of those guests each have a second visit.</p>
+<p><b>buffet_package</b></p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="28%"><col width="48%"><col width="24%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">package_name</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">description</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">price_per_head</th>
+  </tr>
+  <tr><td>Lunch Buffet</td><td>Weekday lunch, unlimited</td><td>499.00</td></tr>
+  <tr><td>Dinner Buffet</td><td>Dinner with premium dishes</td><td>799.00</td></tr>
+</table>
+<p><b>Bookings</b></p>
+<p>Each of the 45 reservations has one purchase. Quantity equals the guest count. A lunch arrival uses Lunch Buffet (₱499). A dinner arrival uses Dinner Buffet (₱799). Payments may be partial. Example: reservation 1 is Ana Reyes, completed, 5 guests at 18:00, Dinner Buffet ₱3,995.00, paid in two parts (₱1,000.00 GCash and ₱2,995.00 cash).</p>
+<p><b>Row counts after a clean import</b></p>
+<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;font-size:9pt;table-layout:fixed;">
+  <col width="50%"><col width="50%">
+  <tr>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Table</th>
+    <th style="background:#000;color:#fff;padding:4px 6px;">Rows</th>
+  </tr>
+  <tr><td>customer</td><td>39</td></tr>
+  <tr><td>dining_table</td><td>20</td></tr>
+  <tr><td>buffet_package</td><td>2</td></tr>
+  <tr><td>reservation</td><td>45 (pending 4, confirmed 19, completed 18, cancelled 4)</td></tr>
+  <tr><td>purchase</td><td>45</td></tr>
+  <tr><td>payment</td><td>51</td></tr>
+</table>
+
+</body>
+</html>

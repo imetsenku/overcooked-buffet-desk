@@ -139,7 +139,6 @@ $queries = [
 
 $pageTitle = 'Reports';
 $nav = 'reports';
-$hideSql = true;
 require __DIR__ . '/includes/header.php';
 ?>
 <form method="get" class="actions" style="margin:24px 0 14px;align-items:flex-end">
@@ -147,8 +146,12 @@ require __DIR__ . '/includes/header.php';
     <label>To <input type="date" name="to" value="<?= h($to) ?>"></label>
     <button type="submit">Run</button>
 </form>
-<?php foreach ($queries as $key => $def): $rows = q($def['sql'], $def['params'], $def['why'])->fetchAll(); ?>
-<div class="pane rep"><h3><?= h($def['title']) ?></h3><p><?= h($def['why']) ?></p>
+<?php foreach ($queries as $key => $def):
+    $mark = sql_mark();
+    $rows = q($def['sql'], $def['params'], $def['why'])->fetchAll();
+    $sqlReport = sql_since($mark);
+?>
+<div class="pane rep"><h3 class="sql-head"><?= h($def['title']) ?> <?= sql_icon($def['title'], $sqlReport) ?></h3><p><?= h($def['why']) ?></p>
     <div class="cc"><?php foreach (['COUNT(', 'SUM(', 'AVG(', 'MAX(', 'MIN(', 'LEFT JOIN', 'JOIN', 'GROUP BY', 'HAVING', '(SELECT'] as $word): if (str_contains($def['sql'], $word)): ?><span><?= $word === '(SELECT' ? 'SUBQUERY' : rtrim($word, '(') ?></span><?php endif; endforeach; ?></div>
     <table>
     <?php if (!$rows): ?><tr><td class="empty">No rows for this filter.</td></tr><?php else: ?>
@@ -158,7 +161,6 @@ require __DIR__ . '/includes/header.php';
         <?php endforeach; ?></tr><?php endforeach; ?>
     <?php endif; ?>
     </table>
-    <details><summary>Show SQL</summary><pre><?= h($def['sql']) ?></pre></details>
 </div>
 <?php endforeach; ?>
 <?php require __DIR__ . '/includes/footer.php'; ?>

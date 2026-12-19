@@ -65,7 +65,9 @@ $filtered = $method !== '' || $from !== '' || $to !== '' || $qtext !== '';
 $why = $filtered
     ? 'List payments filtered by method, paid-on date, and customer or reservation.'
     : 'List payments with the customer.';
+$mark = sql_mark();
 $rows = q($sql, $params, $why)->fetchAll();
+$sqlPayments = sql_since($mark);
 if ($filtered) {
     $showSqlOpen = true;
 }
@@ -74,7 +76,7 @@ $pageTitle = 'Payments';
 $nav = 'payments';
 require __DIR__ . '/includes/header.php';
 ?>
-<p class="lede">Open a reservation to add or remove payments.</p>
+<p class="lede sql-head">Open a reservation to add or remove payments. <?= sql_icon('Payments', $sqlPayments) ?></p>
 
 <form method="get" class="card actions" style="align-items:end">
     <label>Method
